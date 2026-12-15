@@ -287,7 +287,7 @@ class BulkActions {
                     }
                 }
                 
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $errors[] = sprintf(__('Order #%d: %s', 'mygls-woocommerce'), $order_id, $e->getMessage());
             }
         }
@@ -434,7 +434,7 @@ class BulkActions {
                 
                 $success++;
                 
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $errors[] = sprintf(__('Order #%d: %s', 'mygls-woocommerce'), $order_id, $e->getMessage());
             }
         }

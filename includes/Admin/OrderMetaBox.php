@@ -1062,6 +1062,12 @@ class OrderMetaBox {
         
         $carrier = $this->get_carrier_for_order($order);
 
+        // Bulk status changes call this once per order: restart the PHP timer for each
+        // carrier API call so a long selection doesn't die with an execution timeout.
+        if (function_exists('wc_set_time_limit')) {
+            wc_set_time_limit(120);
+        }
+
         try {
             if ($carrier === 'expressone') {
                 if (!function_exists('expressone_get_api_client')) {
@@ -1187,7 +1193,7 @@ class OrderMetaBox {
             
             $order->add_order_note(sprintf(__('GLS címke automatikusan generálva. Csomagszám: %s', 'mygls-woocommerce'), $label_info['ParcelNumber']));
             return null;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return $e->getMessage();
         }
     }

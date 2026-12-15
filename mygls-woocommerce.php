@@ -317,6 +317,22 @@ function mygls_get_api_client() {
 }
 
 /**
+ * Get Express One API Client instance
+ *
+ * Must be declared once in the global namespace. The admin classes used to declare it
+ * inside their methods (in the MyGLS\Admin namespace), which caused a
+ * "Cannot redeclare" fatal error when the same method ran more than once per request.
+ */
+if (!function_exists('expressone_get_api_client')) {
+    function expressone_get_api_client() {
+        if (!class_exists('ExpressOne\\API\\Client')) {
+            return null;
+        }
+        return new \ExpressOne\API\Client();
+    }
+}
+
+/**
  * Get plugin settings
  */
 function mygls_get_settings() {
