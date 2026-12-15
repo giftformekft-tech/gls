@@ -38,7 +38,17 @@ class BulkActions {
      * Add bulk actions to orders list
      */
     public function add_bulk_actions($actions) {
-        $actions['mygls_generate_labels']           = __('Szállítási címkék (GLS/EO) generálása', 'mygls-woocommerce');
+        // Status change to "Szállítás alatt" – handled by WooCommerce core's
+        // built-in "mark_{status}" bulk handler (works for any registered order status).
+        $mark_action = ['mark_szallitas-alatt' => __('Állapot módosítása erre: Szállítás alatt', 'mygls-woocommerce')];
+        $position = array_search('mark_processing', array_keys($actions), true);
+        if ($position !== false) {
+            $actions = array_slice($actions, 0, $position + 1, true) + $mark_action + array_slice($actions, $position + 1, null, true);
+        } else {
+            $actions += $mark_action;
+        }
+
+        $actions['mygls_generate_labels']          = __('Szállítási címkék (GLS/EO) generálása', 'mygls-woocommerce');
         $actions['mygls_download_labels']           = __('Szállítási címkék letöltése (ZIP)', 'mygls-woocommerce');
         $actions['mygls_download_merged_labels']    = __('Szállítási címkék letöltése (Egyesített PDF)', 'mygls-woocommerce');
         $actions['mygls_generate_and_download_merged'] = __('Címkék generálása, egyesített PDF letöltése & Szállítás alatt státusz', 'mygls-woocommerce');
