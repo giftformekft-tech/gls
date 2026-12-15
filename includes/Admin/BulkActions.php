@@ -40,7 +40,7 @@ class BulkActions {
     public function add_bulk_actions($actions) {
         // Status change to "Szállítás alatt" – handled by WooCommerce core's
         // built-in "mark_{status}" bulk handler (works for any registered order status).
-        $mark_action = ['mark_szallitas-alatt' => __('Állapot módosítása erre: Szállítás alatt', 'mygls-woocommerce')];
+        $mark_action = ['mark_szallitas-alatt' => __('Állapot módosítása erre: Szállítás alatt (címkegenerálással, ahol nincs)', 'mygls-woocommerce')];
         $position = array_search('mark_processing', array_keys($actions), true);
         if ($position !== false) {
             $actions = array_slice($actions, 0, $position + 1, true) + $mark_action + array_slice($actions, $position + 1, null, true);

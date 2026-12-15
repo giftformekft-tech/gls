@@ -1002,9 +1002,27 @@ class OrderMetaBox {
     
     /**
      * Auto-generate label on order status change
+     *
+     * - "Szállítás alatt" status: always generates a label if the order has none.
+     * - "Feldolgozás alatt" status: only when "Auto-generate Labels" is enabled in settings.
      */
     public function auto_generate_label($order_id, $old_status, $new_status) {
         $settings = mygls_get_settings();
+        
+        if ($new_status === 'szallitas-alatt') {
+            $error = $this->generate_label_for_order($order_id, $settings);
+            if ($error !== null) {
+                $order = wc_get_order($order_id);
+                if ($order) {
+                    $order->add_order_note(sprintf(
+                        __('Szállítás alatt állapotra állításkor nem sikerült címkét generálni: %s', 'mygls-woocommerce'),
+                        $error
+                    ));
+                }
+                mygls_log('Auto-generate (szallitas-alatt) error for order #' . $order_id . ': ' . $error, 'error');
+            }
+            return;
+        }
         
         if (($settings['auto_generate_labels'] ?? '0') !== '1') {
             return;
@@ -1014,6 +1032,18 @@ class OrderMetaBox {
             return;
         }
         
+        $error = $this->generate_label_for_order($order_id, $settings);
+        if ($error !== null) {
+            mygls_log('Auto-generate error for order #' . $order_id . ': ' . $error, 'error');
+        }
+    }
+    
+    /**
+     * Generate a label for the order if it doesn't have one yet.
+     *
+     * @return string|null Error message on failure, null on success or if a label already exists.
+     */
+    private function generate_label_for_order($order_id, $settings) {
         // Check if label already exists
         global $wpdb;
         $existing = $wpdb->get_var($wpdb->prepare(
@@ -1022,15 +1052,16 @@ class OrderMetaBox {
         ));
         
         if ($existing > 0) {
-            return;
+            return null;
         }
         
         $order = wc_get_order($order_id);
-        if (!$order) return;
+        if (!$order) {
+            return __('A rendelés nem található', 'mygls-woocommerce');
+        }
         
         $carrier = $this->get_carrier_for_order($order);
 
-        // Generate label
         try {
             if ($carrier === 'expressone') {
                 if (!function_exists('expressone_get_api_client')) {
@@ -1040,101 +1071,124 @@ class OrderMetaBox {
                     }
                 }
                 $api = expressone_get_api_client();
-                if (!$api) return;
-
-                $parcel = $api->buildParcelFromOrder($order_id);
-                if ($parcel) {
-                    $eo_settings   = get_option('expressone_settings', []);
-                    $eo_label_size = $eo_settings['label_size'] ?? 'A4';
-                    $label_settings = [
-                        'data_type'           => 'PDF',
-                        'size'                => $eo_label_size,
-                        'dpi'                 => '300',
-                        'pdf_etiket_position' => '0',
-                    ];
-                    $result = $api->createLabels([$parcel], $label_settings);
-                    
-                    if (!isset($result['error'])) {
-                        $response = $result['response'] ?? [];
-                        $deliveries = $response['deliveries'] ?? [];
-                        if (!empty($deliveries)) {
-                            $delivery_result = $deliveries[0];
-                            if (($delivery_result['code'] ?? '') === '0') {
-                                $data = $delivery_result['data'] ?? [];
-                                $parcel_numbers = $data['parcel_numbers'] ?? [];
-                                $parcel_number = $parcel_numbers[0] ?? '';
-                                $parcel_id = 0;
-                                
-                                $labels = $response['labels'] ?? ($data['labels'] ?? []);
-                                $label_base64 = '';
-                                if (!empty($labels) && is_array($labels)) {
-                                    if (isset($labels[0]['data'])) {
-                                        $label_base64 = $labels[0]['data'];
-                                    } elseif (isset($labels['data'])) {
-                                        $label_base64 = $labels['data'];
-                                    }
-                                }
-
-                                if (!empty($label_base64) && !empty($parcel_number)) {
-                                    $wpdb->insert(
-                                        $wpdb->prefix . 'mygls_labels',
-                                        [
-                                            'order_id' => $order_id,
-                                            'parcel_id' => $parcel_id,
-                                            'parcel_number' => $parcel_number,
-                                            'carrier' => $carrier,
-                                            'tracking_url' => $this->get_tracking_url($parcel_number, $carrier),
-                                            'label_pdf' => $label_base64,
-                                            'status' => 'pending'
-                                        ],
-                                        ['%d', '%d', '%s', '%s', '%s', '%s', '%s']
-                                    );
-                                    
-                                    $order->add_order_note(sprintf(__('%s címke automatikusan generálva', 'mygls-woocommerce'), strtoupper($carrier)));
-                                }
-                            }
-                        }
-                    }
+                if (!$api) {
+                    return __('Express One API nem elérhető', 'mygls-woocommerce');
                 }
-            } else {
-                $api = mygls_get_api_client();
+
                 $parcel = $api->buildParcelFromOrder($order_id);
+                if (!$parcel) {
+                    return __('Nem sikerült összeállítani a csomag adatait', 'mygls-woocommerce');
+                }
+
+                $eo_settings   = get_option('expressone_settings', []);
+                $eo_label_size = $eo_settings['label_size'] ?? 'A4';
+                $label_settings = [
+                    'data_type'           => 'PDF',
+                    'size'                => $eo_label_size,
+                    'dpi'                 => '300',
+                    'pdf_etiket_position' => '0',
+                ];
+                $result = $api->createLabels([$parcel], $label_settings);
                 
-                if ($parcel) {
-                    $result = $api->printLabels([$parcel], $settings['printer_type'] ?? 'A4_2x2');
-
-                    if (!empty($result['PrintLabelsInfoList']) && empty($result['PrintLabelsErrorList'])) {
-                        $label_info = $result['PrintLabelsInfoList'][0];
-
-                        // Convert byte array to PDF binary
-                        $label_bytes = $result['Labels'];
-                        if (is_array($label_bytes)) {
-                            $label_pdf_binary = implode('', array_map('chr', $label_bytes));
-                        } else {
-                            $label_pdf_binary = $label_bytes;
-                        }
-                        $label_pdf_base64 = base64_encode($label_pdf_binary);
-
-                        $wpdb->insert(
-                            $wpdb->prefix . 'mygls_labels',
-                            [
-                                'order_id' => $order_id,
-                                'parcel_id' => $label_info['ParcelId'],
-                                'parcel_number' => $label_info['ParcelNumber'],
-                                'carrier' => 'gls',
-                                'tracking_url' => $this->get_tracking_url($label_info['ParcelNumber'], 'gls'),
-                                'label_pdf' => $label_pdf_base64,
-                                'status' => 'pending'
-                            ],
-                            ['%d', '%d', '%s', '%s', '%s', '%s', '%s']
-                        );
-                        
-                        $order->add_order_note(__('GLS label auto-generated', 'mygls-woocommerce'));
+                if (isset($result['error'])) {
+                    return $result['error'];
+                }
+                
+                $response = $result['response'] ?? [];
+                $deliveries = $response['deliveries'] ?? [];
+                if (empty($deliveries)) {
+                    return __('Üres válasz az Express One API-tól', 'mygls-woocommerce');
+                }
+                
+                $delivery_result = $deliveries[0];
+                if (($delivery_result['code'] ?? '') !== '0') {
+                    return $delivery_result['message'] ?? 'Unknown error';
+                }
+                
+                $data = $delivery_result['data'] ?? [];
+                $parcel_numbers = $data['parcel_numbers'] ?? [];
+                $parcel_number = $parcel_numbers[0] ?? '';
+                
+                $labels = $response['labels'] ?? ($data['labels'] ?? []);
+                $label_base64 = '';
+                if (!empty($labels) && is_array($labels)) {
+                    if (isset($labels[0]['data'])) {
+                        $label_base64 = $labels[0]['data'];
+                    } elseif (isset($labels['data'])) {
+                        $label_base64 = $labels['data'];
                     }
                 }
+
+                if (empty($label_base64) || empty($parcel_number)) {
+                    return __('Hiányzó PDF adat vagy csomagszám', 'mygls-woocommerce');
+                }
+                
+                $wpdb->insert(
+                    $wpdb->prefix . 'mygls_labels',
+                    [
+                        'order_id' => $order_id,
+                        'parcel_id' => 0,
+                        'parcel_number' => $parcel_number,
+                        'carrier' => $carrier,
+                        'tracking_url' => $this->get_tracking_url($parcel_number, $carrier),
+                        'label_pdf' => $label_base64,
+                        'status' => 'pending'
+                    ],
+                    ['%d', '%d', '%s', '%s', '%s', '%s', '%s']
+                );
+                
+                $order->add_order_note(sprintf(__('%s címke automatikusan generálva. Csomagszám: %s', 'mygls-woocommerce'), strtoupper($carrier), $parcel_number));
+                return null;
             }
+            
+            $api = mygls_get_api_client();
+            $parcel = $api->buildParcelFromOrder($order_id);
+            
+            if (!$parcel) {
+                return __('Nem sikerült összeállítani a csomag adatait', 'mygls-woocommerce');
+            }
+            
+            $result = $api->printLabels([$parcel], $settings['printer_type'] ?? 'A4_2x2');
+
+            if (isset($result['error'])) {
+                return $result['error'];
+            }
+            if (!empty($result['PrintLabelsErrorList'])) {
+                return $result['PrintLabelsErrorList'][0]['ErrorDescription'] ?? 'Unknown error';
+            }
+            if (empty($result['PrintLabelsInfoList']) || empty($result['Labels'])) {
+                return __('Nem érkezett címke adat', 'mygls-woocommerce');
+            }
+            
+            $label_info = $result['PrintLabelsInfoList'][0];
+
+            // Convert byte array to PDF binary
+            $label_bytes = $result['Labels'];
+            if (is_array($label_bytes)) {
+                $label_pdf_binary = implode('', array_map('chr', $label_bytes));
+            } else {
+                $label_pdf_binary = $label_bytes;
+            }
+            $label_pdf_base64 = base64_encode($label_pdf_binary);
+
+            $wpdb->insert(
+                $wpdb->prefix . 'mygls_labels',
+                [
+                    'order_id' => $order_id,
+                    'parcel_id' => $label_info['ParcelId'],
+                    'parcel_number' => $label_info['ParcelNumber'],
+                    'carrier' => 'gls',
+                    'tracking_url' => $this->get_tracking_url($label_info['ParcelNumber'], 'gls'),
+                    'label_pdf' => $label_pdf_base64,
+                    'status' => 'pending'
+                ],
+                ['%d', '%d', '%s', '%s', '%s', '%s', '%s']
+            );
+            
+            $order->add_order_note(sprintf(__('GLS címke automatikusan generálva. Csomagszám: %s', 'mygls-woocommerce'), $label_info['ParcelNumber']));
+            return null;
         } catch (\Exception $e) {
-            mygls_log('Auto-generate error: ' . $e->getMessage(), 'error');
+            return $e->getMessage();
         }
     }
     
