@@ -51,6 +51,7 @@ class BulkActions {
         $actions['mygls_generate_labels']          = __('Szállítási címkék (GLS/EO) generálása', 'mygls-woocommerce');
         $actions['mygls_download_labels']           = __('Szállítási címkék letöltése (ZIP)', 'mygls-woocommerce');
         $actions['mygls_download_merged_labels']    = __('Szállítási címkék letöltése (Egyesített PDF)', 'mygls-woocommerce');
+        $actions['mygls_generate_and_download_merged_only'] = __('Címkék generálása & egyesített PDF letöltése (státuszváltás nélkül)', 'mygls-woocommerce');
         $actions['mygls_generate_and_download_merged'] = __('Címkék generálása, egyesített PDF letöltése & Szállítás alatt státusz', 'mygls-woocommerce');
         $actions['mygls_delete_labels']             = __('Szállítási címkék törlése', 'mygls-woocommerce');
         
@@ -65,6 +66,7 @@ class BulkActions {
             'mygls_generate_labels',
             'mygls_download_labels',
             'mygls_download_merged_labels',
+            'mygls_generate_and_download_merged_only',
             'mygls_generate_and_download_merged',
             'mygls_delete_labels',
         ];
@@ -82,6 +84,13 @@ class BulkActions {
                 $processed = $result['success'];
                 $errors = $result['errors'];
                 break;
+                
+            case 'mygls_generate_and_download_merged_only':
+                // Generate any missing labels, then download as merged PDF.
+                // Order statuses are left untouched.
+                $this->bulk_generate_labels($post_ids);
+                $this->bulk_download_merged_pdf($post_ids);
+                return $redirect_to;
                 
             case 'mygls_generate_and_download_merged':
                 // Generate any missing labels
