@@ -5,189 +5,34 @@
 (function($) {
     'use strict';
 
-    let widgetElement = null;
-    let selectedParcelshop = null;
-    let widgetInitialized = false;
-    let widgetInitAttempts = 0;
-    const MAX_INIT_ATTEMPTS = 10;
+    const WIDGET_TAG = 'gls-dpm-dialog';
     const WIDGET_IDS = ['mygls-parcelshop-widget', 'mygls-parcelshop-widget-classic', 'mygls-checkout-widget'];
+    const OPEN_TIMEOUT = 10000;
 
-    /**
-     * Shared event handler reference so listeners can be safely removed.
-     * @param {CustomEvent} event
-     */
-    function handleWidgetChange(event) {
-        console.log('Parcelshop selected:', event.detail);
-        handleParcelshopSelection(event.detail);
-    }
+    let selectedParcelshop = null;
+    let widgetScript = null;
+    let widgetScriptAttempts = 0;
+    let openTimer = null;
 
     $(document).ready(function() {
-        initGLSWidget();
+        connectWidget();
         initShippingAddressToggle();
 
-        // Re-initialize widget on checkout update (WooCommerce AJAX)
-        $(document.body).on('updated_checkout', function() {
-            console.log('Checkout updated, refreshing GLS widget state...');
-            resetWidgetState();
-            initGLSWidget();
+        // The parcelshop section is redrawn by WooCommerce AJAX
+        $(document.body).on('updated_checkout', connectWidget);
+
+        $(document).on('click', '.mygls-select-parcelshop', function(e) {
+            e.preventDefault();
+            openWidget();
         });
     });
 
     /**
-     * Initialize GLS Map Widget with retry logic
+     * Shared reference, so attaching it again to the same element has no effect.
+     * @param {CustomEvent} event
      */
-    function initGLSWidget() {
-        console.log('Initializing GLS widget...');
-
-        // Wait for the GLS widget custom element to be defined
-        if (typeof customElements !== 'undefined' && customElements.whenDefined) {
-            customElements.whenDefined('gls-dpm-dialog').then(function() {
-                console.log('GLS custom element defined');
-                setupWidget();
-            }).catch(function(error) {
-                console.error('Error waiting for GLS custom element:', error);
-                // Fallback to retry with timeout
-                retrySetupWidget();
-            });
-        } else {
-            // Fallback: wait and retry
-            retrySetupWidget();
-        }
-    }
-
-    /**
-     * Retry widget setup with exponential backoff
-     */
-    function retrySetupWidget() {
-        widgetInitAttempts++;
-
-        if (widgetInitAttempts > MAX_INIT_ATTEMPTS) {
-            console.error('Failed to initialize GLS widget after', MAX_INIT_ATTEMPTS, 'attempts');
-            return;
-        }
-
-        const delay = Math.min(1000 * Math.pow(1.5, widgetInitAttempts - 1), 5000);
-        console.log('Retrying widget setup in', delay, 'ms (attempt', widgetInitAttempts, ')');
-
-        setTimeout(function() {
-            setupWidget();
-        }, delay);
-    }
-
-    /**
-     * Setup widget event listeners
-     */
-    function setupWidget() {
-        console.log('setupWidget called, attempt:', widgetInitAttempts);
-
-        const element = findWidgetElement();
-
-        if (widgetElement && widgetElement !== element) {
-            console.log('Replacing previous GLS widget reference');
-            widgetElement.removeEventListener('change', handleWidgetChange);
-        }
-
-        widgetElement = element;
-
-        // Also try querySelector as fallback
-        if (!widgetElement) {
-            widgetElement = document.querySelector('gls-dpm-dialog');
-            if (widgetElement) {
-                console.log('Found GLS widget element via querySelector:', widgetElement);
-            }
-        }
-
-        if (!widgetElement) {
-            console.warn('GLS widget element not found yet, will retry...');
-            retrySetupWidget();
-            return;
-        }
-
-        if (!document.body.contains(widgetElement)) {
-            console.warn('GLS widget element is not attached to the document, will retry...');
-            retrySetupWidget();
-            return;
-        }
-
-        // Check if the widget element has the required showModal method
-        if (typeof widgetElement.showModal !== 'function') {
-            console.warn('Widget element found but showModal method not available yet, will retry...', 'Element:', widgetElement);
-            console.log('Available methods on element:', Object.getOwnPropertyNames(Object.getPrototypeOf(widgetElement)));
-            retrySetupWidget();
-            return;
-        }
-
-        // Widget is ready!
-        widgetInitialized = true;
-        console.log('GLS widget initialized successfully!');
-
-        // Listen for parcelshop selection change event
-        widgetElement.addEventListener('change', handleWidgetChange);
-
-        // Open widget modal when button is clicked (using event delegation)
-        $(document).off('click.mygls-parcelshop').on('click.mygls-parcelshop', '.mygls-select-parcelshop', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            console.log('Open parcelshop button clicked');
-            openWidget();
-        });
-    }
-
-    /**
-     * Open the GLS widget modal
-     */
-    function openWidget() {
-        console.log('openWidget called, widgetElement:', widgetElement);
-
-        if (!widgetElement || !document.body.contains(widgetElement)) {
-            console.error('Widget not initialized or detached - attempting to re-initialize...');
-            resetWidgetState();
-
-            // Show loading message
-            if (typeof myglsCheckout !== 'undefined' && myglsCheckout.i18n && myglsCheckout.i18n.mapLoading) {
-                alert(myglsCheckout.i18n.mapLoading);
-            }
-
-            initGLSWidget();
-
-            // Try again after a short delay
-            setTimeout(function() {
-                if (widgetElement && document.body.contains(widgetElement) && typeof widgetElement.showModal === 'function') {
-                    console.log('Retrying to open widget after initialization...');
-                    widgetElement.showModal();
-                } else {
-                    console.error('Still no widget element after retry');
-                }
-            }, 1500);
-            return;
-        }
-
-        // Verify showModal method exists
-        if (typeof widgetElement.showModal !== 'function') {
-            console.error('showModal method not available on widget element. Available methods:', Object.keys(widgetElement));
-
-            // Try to re-initialize
-            resetWidgetState();
-
-            if (typeof myglsCheckout !== 'undefined' && myglsCheckout.i18n && myglsCheckout.i18n.mapError) {
-                alert(myglsCheckout.i18n.mapError);
-            }
-
-            initGLSWidget();
-            return;
-        }
-
-        try {
-            console.log('Opening GLS widget modal...');
-            // Call the showModal() method as per GLS documentation
-            widgetElement.showModal();
-            console.log('showModal() called successfully');
-        } catch (error) {
-            console.error('Error opening GLS widget:', error);
-            if (typeof myglsCheckout !== 'undefined' && myglsCheckout.i18n && myglsCheckout.i18n.mapError) {
-                alert(myglsCheckout.i18n.mapError);
-            }
-        }
+    function handleWidgetChange(event) {
+        handleParcelshopSelection(event.detail);
     }
 
     /**
@@ -198,25 +43,114 @@
         for (const id of WIDGET_IDS) {
             const element = document.getElementById(id);
             if (element) {
-                console.log('Found GLS widget element:', id, element);
                 return element;
             }
         }
 
-        return null;
+        return document.querySelector(WIDGET_TAG);
     }
 
     /**
-     * Reset widget state so a fresh initialization can run.
+     * Start loading the map if the page has a GLS parcelshop selector.
+     * With home delivery there is none, so nothing is downloaded.
      */
-    function resetWidgetState() {
-        if (widgetElement) {
-            widgetElement.removeEventListener('change', handleWidgetChange);
+    function connectWidget() {
+        const element = findWidgetElement();
+
+        if (!element) {
+            return;
         }
 
-        widgetElement = null;
-        widgetInitialized = false;
-        widgetInitAttempts = 0;
+        element.addEventListener('change', handleWidgetChange);
+        loadWidgetScript();
+    }
+
+    /**
+     * Load the official GLS widget once
+     */
+    function loadWidgetScript() {
+        if (widgetScript || customElements.get(WIDGET_TAG)) {
+            return;
+        }
+
+        widgetScriptAttempts++;
+
+        const script = document.createElement('script');
+        script.type = 'module';
+        // Browsers may remember a failed module, so a retry needs a different URL
+        script.src = myglsCheckout.widgetUrl + (widgetScriptAttempts > 1 ? '?retry=' + widgetScriptAttempts : '');
+        script.onerror = function() {
+            console.error('GLS map widget could not be loaded');
+            script.remove();
+            widgetScript = null;
+
+            if (openTimer) {
+                failOpening();
+            }
+        };
+
+        widgetScript = script;
+        document.head.appendChild(script);
+    }
+
+    /**
+     * Open the map, waiting for the widget if it is still loading
+     */
+    function openWidget() {
+        if (openTimer) {
+            return;
+        }
+
+        if (customElements.get(WIDGET_TAG)) {
+            showMap();
+            return;
+        }
+
+        showMessage(myglsCheckout.i18n.mapLoading, false);
+        openTimer = window.setTimeout(failOpening, OPEN_TIMEOUT);
+        connectWidget();
+
+        customElements.whenDefined(WIDGET_TAG).then(function() {
+            // Not waiting any more: the customer has already got the error message
+            if (openTimer) {
+                stopWaiting();
+                showMap();
+            }
+        });
+    }
+
+    function showMap() {
+        try {
+            findWidgetElement().showModal();
+            showMessage('', false);
+        } catch (error) {
+            console.error('Error opening GLS widget:', error);
+            showMessage(myglsCheckout.i18n.mapError, true);
+        }
+    }
+
+    function stopWaiting() {
+        window.clearTimeout(openTimer);
+        openTimer = null;
+    }
+
+    function failOpening() {
+        stopWaiting();
+        showMessage(myglsCheckout.i18n.mapError, true);
+    }
+
+    /**
+     * Show a status message under the parcelshop button; empty text removes it
+     */
+    function showMessage(text, isError) {
+        $('.mygls-parcelshop-message').remove();
+
+        if (text) {
+            $('<p class="mygls-parcelshop-message" role="status"></p>')
+                .toggleClass('mygls-parcelshop-message--error', isError)
+                .text(text)
+                .insertAfter('.mygls-select-parcelshop');
+        }
     }
 
     /**
@@ -262,11 +196,8 @@
         // Update display
         updateSelectedDisplay(selectedParcelshop);
 
-        // Save to session via AJAX
+        // Save to session, then refresh the checkout
         saveToSession(selectedParcelshop);
-
-        // Trigger checkout update
-        $('body').trigger('update_checkout');
     }
 
     /**
@@ -351,7 +282,7 @@
             },
             success: function(response) {
                 if (response.success) {
-                    console.log('Parcelshop saved to session');
+                    $(document.body).trigger('update_checkout');
                 } else {
                     console.error('Failed to save parcelshop to session');
                 }

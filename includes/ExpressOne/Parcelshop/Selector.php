@@ -35,7 +35,7 @@ class Selector {
     }
     
     public function enqueue_scripts() {
-        if (!is_checkout()) {
+        if (!mygls_is_checkout_form()) {
             return;
         }
         
@@ -80,6 +80,13 @@ class Selector {
             // Modal Toggles
             $(document).on('click', '#open_expressone_modal', function(e) {
                 e.preventDefault();
+
+                // The map is a full external page: load it only when it is opened
+                const iframe = $('.expressone-iframe');
+                if (!iframe.attr('src')) {
+                    iframe.attr('src', iframe.data('src'));
+                }
+
                 $('.expressone-modal-overlay').css('display', 'flex').hide().fadeIn(300);
             });
             
@@ -108,12 +115,16 @@ class Selector {
                 let html = '<div class=\"expressone-selected-title\">';
                 html += '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M22 11.08V12a10 10 0 1 1-5.93-9.14\"></path><polyline points=\"22 4 12 14.01 9 11.01\"></polyline></svg>';
                 html += 'Kiválasztott Express One Csomagpont:</div>';
-                html += '<div class=\"expressone-selected-details\">';
-                html += '<strong>' + data.name + '</strong><br>';
-                html += data.zip_code + ' ' + data.city + ', ' + data.street;
-                html += '</div>';
-                
-                $('#expressone_selected_shop_display').html(html).slideDown();
+                html += '<div class=\"expressone-selected-details\"><strong></strong><br><span></span></div>';
+
+                // The map sends street/zip_code, the saved selection has address/zip
+                const cityLine = [data.zip_code || data.zip, data.city].filter(Boolean).join(' ');
+                const address = [cityLine, data.street || data.address].filter(Boolean).join(', ');
+
+                const display = $('#expressone_selected_shop_display').html(html);
+                display.find('.expressone-selected-details strong').text(data.name);
+                display.find('.expressone-selected-details span').text(address);
+                display.slideDown();
                 
                 // Zárjuk be a pop-up ablakot sikeres kiválasztás után
                 $('.expressone-modal-overlay').fadeOut(300);
@@ -202,7 +213,7 @@ class Selector {
         <div class="expressone-parcelshop-wrapper">
             <!-- Selector Button -->
             <button type="button" id="open_expressone_modal" class="button alt">
-                <span class="dashicons dashicons-location-alt"></span>
+                <?php echo mygls_icon('map'); ?>
                 <?php _e('Express One Csomagpont Kiválasztása', 'mygls-woocommerce'); ?>
             </button>
             
@@ -213,7 +224,7 @@ class Selector {
             <div class="expressone-modal-overlay">
                 <div class="expressone-iframe-container">
                     <button type="button" class="expressone-close-btn" title="Bezárás"><?php _e('Bezárás', 'mygls-woocommerce'); ?></button>
-                    <iframe class="expressone-iframe" src="https://tracking.expressone.hu/pickup/points?lang=<?php echo esc_attr($iframe_lang); ?>&nearby=1" title="Express One Csomagpont Kereső"></iframe>
+                    <iframe class="expressone-iframe" data-src="https://tracking.expressone.hu/pickup/points?lang=<?php echo esc_attr($iframe_lang); ?>&nearby=1" title="Express One Csomagpont Kereső"></iframe>
                 </div>
             </div>
             

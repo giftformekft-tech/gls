@@ -61,14 +61,18 @@ woocommerce_checkout_coupon_form();
             <div class="mygls-order-review-sidebar">
                 <div class="mygls-order-review">
                     <h3 class="mygls-order-review-title">
-                        <span class="dashicons dashicons-cart"></span>
+                        <?php echo mygls_icon('cart'); ?>
                         <?php _e('Rendelés összesítő', 'mygls-woocommerce'); ?>
                     </h3>
                     <div class="mygls-order-review-content">
                         <?php do_action('woocommerce_checkout_before_order_review'); ?>
 
                         <div id="order_review" class="woocommerce-checkout-review-order">
-                            <?php do_action('woocommerce_checkout_order_review'); ?>
+                            <?php
+                            // The payment box is already in the "Fizetési mód" section
+                            remove_action('woocommerce_checkout_order_review', 'woocommerce_checkout_payment', 20);
+                            do_action('woocommerce_checkout_order_review');
+                            ?>
                         </div>
 
                         <?php do_action('woocommerce_checkout_after_order_review'); ?>

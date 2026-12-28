@@ -87,42 +87,32 @@
         updateShipToDifferentAddressFlag(!isParcelshop && !$('#mygls_same_as_billing').is(':checked'));
     }
 
-    function requestCheckoutRefresh() {
-        $('body').trigger('update_checkout');
-    }
-
-    function cancelScheduledCheckoutRefresh() {
-        if (checkoutRefreshTimeout) {
-            window.clearTimeout(checkoutRefreshTimeout);
-            checkoutRefreshTimeout = null;
-        }
-    }
-
+    // Several changes in a row result in a single recalculation
     function scheduleCheckoutRefresh() {
-        cancelScheduledCheckoutRefresh();
+        window.clearTimeout(checkoutRefreshTimeout);
 
         checkoutRefreshTimeout = window.setTimeout(function () {
-            requestCheckoutRefresh();
-            checkoutRefreshTimeout = null;
+            $(document.body).trigger('update_checkout');
         }, 180);
     }
 
+    // WooCommerce does not recalculate when the payment method changes, but the COD
+    // fee depends on it. Refresh only when there is such a fee and only on a real change.
     function bindPaymentMethodRefresh() {
-        $(document.body).on('change', 'input[name="payment_method"]', function () {
-            cancelScheduledCheckoutRefresh();
-            requestCheckoutRefresh();
-        });
+        if (!settings.refreshOnPaymentChange) {
+            return;
+        }
+
+        var getPaymentMethod = function () {
+            return $('form.checkout input[name="payment_method"]:checked').val();
+        };
+        var currentMethod = getPaymentMethod();
 
         $(document.body).on('payment_method_selected', function () {
-            cancelScheduledCheckoutRefresh();
-            requestCheckoutRefresh();
-        });
+            var selectedMethod = getPaymentMethod();
 
-        $(document.body).on('click', '.woocommerce-checkout-payment .wc_payment_methods label', function () {
-            var $input = $(this).closest('li').find('input[name="payment_method"]');
-            if ($input.length && !$input.prop('checked')) {
-                $input.prop('checked', true).trigger('change');
-            } else {
+            if (selectedMethod !== currentMethod) {
+                currentMethod = selectedMethod;
                 scheduleCheckoutRefresh();
             }
         });
@@ -147,12 +137,10 @@
         }
     }
 
+    // Sets the value without a "change" event: that would make WooCommerce recalculate
+    // the order for every field copied from the billing address.
     function setFieldValue($field, value) {
-        if (!$field.length) {
-            return false;
-        }
-
-        if ($field.val() === value) {
+        if (!$field.length || $field.val() === value) {
             return false;
         }
 
@@ -160,8 +148,6 @@
 
         if ($field.hasClass('select2-hidden-accessible')) {
             $field.trigger('change.select2');
-        } else {
-            $field.trigger('change');
         }
 
         if ($field.attr('data-mygls-locked') === '1') {
@@ -169,6 +155,19 @@
         }
 
         return true;
+    }
+
+    // "refresh" makes WooCommerce rebuild the state list that belongs to the country
+    function setShippingCountryAndState(country, state) {
+        var $country = $('#shipping_country');
+
+        if (setFieldValue($country, country)) {
+            $country.trigger('refresh');
+        }
+
+        if (typeof state !== 'undefined') {
+            setFieldValue($('#shipping_state'), state);
+        }
     }
 
     function saveCurrentShippingValues() {
@@ -207,96 +206,30 @@
             return;
         }
 
-        var restored = false;
-
-        $.each(shippingFieldSnapshot, function (fieldId, value) {
-            var $field;
-
-            if (fieldId === 'shipping_country') {
-                $field = $('#shipping_country');
-            } else if (fieldId === 'shipping_state') {
-                $field = $('#shipping_state');
-            } else {
-                $field = $('#' + fieldId);
-            }
-
-            if ($field.length && $field.val() !== value) {
-                $field.val(value);
-
-                if ($field.hasClass('select2-hidden-accessible')) {
-                    $field.trigger('change.select2');
-                }
-
-                restored = true;
-            }
-        });
-
+        var snapshot = shippingFieldSnapshot;
         shippingFieldSnapshot = null;
 
-        if (restored) {
-            scheduleCheckoutRefresh();
-        }
-    }
-
-    function syncShippingFieldsWithBilling() {
-        var pendingRefresh = false;
-
-        $.each(sameAsBillingFieldMap, function (billingField, shippingField) {
-            var $billingInput = $('#' + billingField);
-            var $shippingInput = $('#' + shippingField);
-
-            if ($billingInput.length && $shippingInput.length) {
-                var billingValue = $billingInput.val();
-                if (setFieldValue($shippingInput, billingValue)) {
-                    pendingRefresh = true;
-                }
-            } else {
-                // Debug: log missing fields
-                if (!$billingInput.length) {
-                    console.log('Billing field not found: #' + billingField);
-                }
-                if (!$shippingInput.length) {
-                    console.log('Shipping field not found: #' + shippingField);
-                }
+        $.each(sameAsBillingFieldMap, function (_, shippingField) {
+            if (typeof snapshot[shippingField] !== 'undefined') {
+                setFieldValue($('#' + shippingField), snapshot[shippingField]);
             }
         });
 
-        var $billingCountry = $('#billing_country');
-        var $shippingCountry = $('#shipping_country');
-        var countryChanged = false;
+        setShippingCountryAndState(snapshot.shipping_country, snapshot.shipping_state);
+    }
 
-        if ($billingCountry.length && $shippingCountry.length) {
-            countryChanged = setFieldValue($shippingCountry, $billingCountry.val());
-            if (countryChanged) {
-                pendingRefresh = true;
+    // No recalculation needed here: while "same as billing" is ticked,
+    // WooCommerce works from the billing address.
+    function syncShippingFieldsWithBilling() {
+        $.each(sameAsBillingFieldMap, function (billingField, shippingField) {
+            var $billingInput = $('#' + billingField);
+
+            if ($billingInput.length) {
+                setFieldValue($('#' + shippingField), $billingInput.val());
             }
-        }
+        });
 
-        var $billingState = $('#billing_state');
-        var $shippingState = $('#shipping_state');
-
-        if ($billingState.length && $shippingState.length) {
-            var billingStateValue = $billingState.val();
-            var immediateStateChange = setFieldValue($shippingState, billingStateValue);
-
-            if (immediateStateChange) {
-                pendingRefresh = true;
-            }
-
-            window.setTimeout(function () {
-                var deferredStateChange = setFieldValue($shippingState, billingStateValue);
-
-                if (deferredStateChange || immediateStateChange || countryChanged || pendingRefresh) {
-                    scheduleCheckoutRefresh();
-                }
-            }, countryChanged ? 200 : 120);
-
-            return;
-        }
-
-        if (pendingRefresh) {
-            scheduleCheckoutRefresh();
-        }
+        setShippingCountryAndState($('#billing_country').val(), $('#billing_state').val());
     }
 
     function toggleShippingFieldsDisabled(disable) {
@@ -379,11 +312,6 @@
                     $select2Container.addClass('mygls-field-disabled');
                 }
             } else {
-                var identifier = ($field.attr('id') || $field.attr('name') || '');
-                if (identifier) {
-                    $field.siblings('[data-mygls-clone-for="' + identifier + '"]').remove();
-                }
-
                 $field.removeAttr('data-mygls-locked')
                     .removeAttr('aria-disabled')
                     .prop('disabled', false);
@@ -411,6 +339,11 @@
                 syncHiddenClone($field);
             }
         });
+
+        if (!disable) {
+            // Also covers fields that WooCommerce has replaced after a country change
+            $shippingWrap.find('[data-mygls-clone-for]').remove();
+        }
 
         $shippingWrap.toggleClass('mygls-disabled', !!disable);
     }
@@ -540,8 +473,8 @@
     }
 
     function maybeSyncBillingFields() {
-        if ($('#mygls_same_as_billing').is(':checked') && isShippingSectionVisible()) {
-            syncShippingFieldsWithBilling();
+        if ($('#mygls_same_as_billing').is(':checked')) {
+            handleSameAsBillingCheckbox();
         }
     }
 
@@ -572,8 +505,6 @@
             highlightSelectedShippingMethod();
             setSectionVisibility();
             handleSameAsBillingCheckbox();
-            cancelScheduledCheckoutRefresh();
-            requestCheckoutRefresh();
             scheduleMobileOrderSummaryMove();
         });
 
@@ -587,6 +518,7 @@
 
         $(document).on('change', '#mygls_same_as_billing', function () {
             handleSameAsBillingCheckbox();
+            scheduleCheckoutRefresh();
         });
 
         $(document).on(

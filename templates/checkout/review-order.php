@@ -78,16 +78,13 @@ defined( 'ABSPATH' ) || exit;
                                         }
                                 }
 
-                                foreach ( WC()->cart->get_item_data( $cart_item ) as $item_data_entry ) {
-                                        $display_value = $item_data_entry['display'] ?? $item_data_entry['value'] ?? '';
-                                        $entry_label = $item_data_entry['name'] ?? $item_data_entry['key'] ?? '';
+                                foreach ( mygls_get_cart_item_data( $cart_item ) as $item_data_entry ) {
+                                        $entry_label = $item_data_entry['key'];
 
-                                        if ( $display_value ) {
-                                                if ( $entry_label && array_key_exists( $entry_label, $meta_label_values ) ) {
-                                                        $meta_label_values[ $entry_label ] = $display_value;
-                                                } else {
-                                                        $meta_parts[] = wc_clean( wp_strip_all_tags( $display_value ) );
-                                                }
+                                        if ( $entry_label && array_key_exists( $entry_label, $meta_label_values ) ) {
+                                                $meta_label_values[ $entry_label ] = $item_data_entry['display'];
+                                        } else {
+                                                $meta_parts[] = wc_clean( ( $entry_label ? $entry_label . ': ' : '' ) . $item_data_entry['display'] );
                                         }
                                 }
 

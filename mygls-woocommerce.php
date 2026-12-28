@@ -3,7 +3,7 @@
  * Plugin Name: GLS & Express One WooCommerce Integration
  * Plugin URI: https://github.com/giftformekft-tech/gls
  * Description: GLS és Express One szállítási címkék és csomagpont választó WooCommerce-hez
- * Version: 1.2.3
+ * Version: 1.2.4
  * Author: GiftForMe Kft
  * Author URI: https://giftforme.hu
  * License: GPL v2 or later
@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MYGLS_VERSION', '1.2.3');
+define('MYGLS_VERSION', '1.2.4');
 define('MYGLS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MYGLS_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('MYGLS_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -352,6 +352,58 @@ function mygls_get_settings() {
 }
 
 /**
+ * Whether the current page is the checkout form itself.
+ * is_checkout() is also true on the thank-you and order-pay pages.
+ */
+function mygls_is_checkout_form() {
+    return is_checkout() && !is_order_received_page() && !is_checkout_pay_page();
+}
+
+/**
+ * Inline SVG icon for the checkout. WordPress only loads its own icon font
+ * for logged-in users, so customers would see an empty space instead.
+ */
+function mygls_icon($name) {
+    $icons = [
+        'user' => '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+        'truck' => '<path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
+        'map-pin' => '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+        'map' => '<path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4z"/><path d="M8 2v16"/><path d="M16 6v16"/>',
+        'edit' => '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+        'credit-card' => '<rect x="1" y="4" width="22" height="16" rx="2"/><path d="M1 10h22"/>',
+        'cart' => '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>',
+    ];
+
+    return '<svg class="mygls-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        . ($icons[$name] ?? '') . '</svg>';
+}
+
+/**
+ * Extra data that other plugins attach to a cart item (e.g. personalisation),
+ * as a list of ['key' => label, 'display' => value]. WooCommerce only returns it
+ * as ready-made HTML, together with the variation attributes.
+ */
+function mygls_get_cart_item_data($cart_item) {
+    $item_data = apply_filters('woocommerce_get_item_data', [], $cart_item);
+    $entries = [];
+
+    foreach (is_array($item_data) ? $item_data : [] as $data) {
+        $display = !empty($data['display']) ? $data['display'] : ($data['value'] ?? '');
+
+        if (!empty($data['hidden']) || !is_scalar($display) || (string) $display === '') {
+            continue;
+        }
+
+        $entries[] = [
+            'key' => wp_strip_all_tags((string) (!empty($data['key']) ? $data['key'] : ($data['name'] ?? ''))),
+            'display' => wp_strip_all_tags((string) $display),
+        ];
+    }
+
+    return $entries;
+}
+
+/**
  * Automatic database update check on admin init
  * This ensures schema updates apply even if plugin is not deactivated/reactivated
  */
@@ -498,22 +550,10 @@ function mygls_frontend_enqueue_scripts() {
         MYGLS_VERSION
     );
 
-    // Official GLS Map Widget script (module type)
-    wp_enqueue_script(
-        'gls-dpm-widget',
-        'https://map.gls-hungary.com/widget/gls-dpm.js',
-        array(),
-        null,
-        true
-    );
-
-    // Add type="module" attribute to the GLS script
-    add_filter('script_loader_tag', function($tag, $handle) {
-        if ('gls-dpm-widget' === $handle) {
-            $tag = str_replace(' src', ' type="module" src', $tag);
-        }
-        return $tag;
-    }, 10, 2);
+    // The thank-you and order-pay pages have no shipping selection
+    if (!mygls_is_checkout_form()) {
+        return;
+    }
 
     wp_enqueue_script(
         'mygls-parcelshop-map',
@@ -530,13 +570,15 @@ function mygls_frontend_enqueue_scripts() {
         'country' => strtolower($settings['country'] ?? 'hu'),
         'language' => strtolower($settings['language'] ?? 'hu'),
         'enabledMethods' => $settings['parcelshop_enabled_methods'] ?? [],
+        // Official GLS map widget, loaded by parcelshop-map.js only when it is needed
+        'widgetUrl' => 'https://map.gls-hungary.com/widget/gls-dpm.js',
         'i18n' => array(
             'searching' => __('Keresés...', 'mygls-woocommerce'),
             'noResults' => __('Nem található csomagpont', 'mygls-woocommerce'),
             'error' => __('Hiba a csomagpontok betöltése közben', 'mygls-woocommerce'),
             'selectParcelshop' => __('Kérjük, válasszon egy csomagpontot', 'mygls-woocommerce'),
-            'mapLoading' => __('A térkép betöltése folyamatban... Kérjük, próbálja újra egy pillanat múlva.', 'mygls-woocommerce'),
-            'mapError' => __('A térkép widget még nem töltődött be teljesen. Kérjük, frissítse az oldalt és próbálja újra.', 'mygls-woocommerce')
+            'mapLoading' => __('A térkép betöltése folyamatban...', 'mygls-woocommerce'),
+            'mapError' => __('A térképet most nem sikerült betölteni. Kérjük, kattintson újra a gombra, vagy válasszon másik szállítási módot.', 'mygls-woocommerce')
         )
     ));
 }

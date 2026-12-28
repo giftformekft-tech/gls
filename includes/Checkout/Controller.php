@@ -17,6 +17,9 @@ class Controller {
     private $default_field_order = ['billing', 'shipping_method', 'shipping', 'parcelshop', 'order_notes', 'payment'];
     private static $instance = null;
 
+    /** Payment HTML already rendered by WooCommerce for the current AJAX refresh */
+    private $payment_markup = null;
+
     /**
      * Get singleton instance
      */
@@ -244,7 +247,7 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-billing">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-id"></span>';
+                echo mygls_icon('user');
                 echo esc_html__('Számlázási adatok', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
@@ -264,7 +267,7 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-shipping-method">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-car"></span>';
+                echo mygls_icon('truck');
                 echo esc_html__('Szállítási mód', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
@@ -281,7 +284,7 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-shipping">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-location"></span>';
+                echo mygls_icon('map-pin');
                 echo esc_html__('Szállítási adatok', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
@@ -324,7 +327,7 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-parcelshop">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-location-alt"></span>';
+                echo mygls_icon('map');
                 echo esc_html__('Csomagpont kiválasztása', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
@@ -348,7 +351,7 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-notes">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-edit"></span>';
+                echo mygls_icon('edit');
                 echo esc_html__('Megjegyzések a rendeléshez', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
@@ -363,11 +366,15 @@ class Controller {
                 ob_start();
                 echo '<div class="mygls-checkout-section mygls-section-payment">';
                 echo '<h3 class="mygls-section-title">';
-                echo '<span class="dashicons dashicons-money-alt"></span>';
+                echo mygls_icon('credit-card');
                 echo esc_html__('Fizetési mód', 'mygls-woocommerce');
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
-                woocommerce_checkout_payment();
+                if ($this->payment_markup !== null) {
+                    echo $this->payment_markup;
+                } else {
+                    woocommerce_checkout_payment();
+                }
                 echo '<div class="mygls-mobile-order-summary-anchor"></div>';
                 echo $this->get_mobile_order_summary_markup();
 
@@ -531,14 +538,10 @@ class Controller {
                             }
 
                             $bonus_fee = '';
-                            $item_data = wc_get_formatted_cart_item_data($cart_item, false);
-                            if (is_array($item_data)) {
-                                foreach ($item_data as $data) {
-                                    $label = $data['key'] ?? '';
-                                    if ($label && (stripos($label, 'bónusz') !== false || stripos($label, 'bonus') !== false)) {
-                                        $bonus_fee = wp_strip_all_tags($data['display'] ?? '');
-                                        break;
-                                    }
+                            foreach (mygls_get_cart_item_data($cart_item) as $data) {
+                                if (stripos($data['key'], 'bónusz') !== false || stripos($data['key'], 'bonus') !== false) {
+                                    $bonus_fee = $data['display'];
+                                    break;
                                 }
                             }
                             ?>
@@ -719,7 +722,11 @@ class Controller {
         }
 
         $fragments['#mygls-section-wrapper-parcelshop'] = $this->get_section_wrapper_markup('parcelshop');
+
+        // WooCommerce has just rendered the payment box for its own fragment: reuse it
+        $this->payment_markup = $fragments['.woocommerce-checkout-payment'] ?? null;
         $fragments['#mygls-section-wrapper-payment'] = $this->get_section_wrapper_markup('payment');
+        $this->payment_markup = null;
 
         return $fragments;
     }
@@ -746,781 +753,20 @@ class Controller {
         if ($logo_size < 20) $logo_size = 20;
         if ($logo_size > 100) $logo_size = 100;
 
-        // Add inline styles for custom checkout
-        $custom_css = "
-            /* Custom Checkout Layout */
-            .mygls-custom-checkout-container {
-                display: grid;
-                grid-template-columns: 1fr 400px;
-                gap: 30px;
-                margin: 20px 0;
-            }
-
-            .mygls-checkout-sections {
-                display: flex;
-                flex-direction: column;
-                gap: 20px;
-            }
-
-            .mygls-section-wrapper {
-                display: block;
-            }
-
-            .mygls-section-wrapper--empty,
-            .mygls-section-wrapper--hidden {
-                display: none;
-            }
-
-            .mygls-section-loading {
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                min-height: 120px;
-                background: #f9f9f9;
-            }
-
-            .mygls-section-loading .mygls-section-content {
-                width: 100%;
-                text-align: center;
-            }
-
-            .mygls-loading-message {
-                margin: 0;
-                font-size: 14px;
-                color: #4a5568;
-            }
-
-            .mygls-checkout-section {
-                background: #fff;
-                border: 1px solid #e0e0e0;
-                border-radius: 8px;
-                padding: 0;
-                overflow: hidden;
-                box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-                transition: all 0.3s ease;
-            }
-
-            .mygls-section-hidden,
-            .mygls-section-disabled {
-                display: none;
-            }
-
-            .mygls-checkout-section:hover {
-                box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-            }
-
-            .mygls-section-title {
-                margin: 0;
-                padding: 15px 20px;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                color: #fff;
-                font-size: 16px;
-                font-weight: 600;
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                border-bottom: 2px solid rgba(255,255,255,0.2);
-            }
-
-            .mygls-section-title .dashicons {
-                font-size: 20px;
-                width: 20px;
-                height: 20px;
-            }
-
-            .mygls-section-content {
-                padding: 20px;
-            }
-
-            /* Shipping Methods Styling */
-            .mygls-section-shipping-method .woocommerce-shipping-methods {
-                list-style: none;
-                padding: 0;
-                margin: 0;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li {
-                padding: 15px 18px;
-                margin-bottom: 20px !important;
-                background: #f9f9f9;
-                border: 2px solid #e0e0e0;
-                border-radius: 6px;
-                transition: all 0.2s ease;
-                cursor: pointer;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li:last-child {
-                margin-bottom: 0 !important;
-            }
-
-            /* DEBUG: Logo size from DB: {$logo_size}px */
-            /* DEBUG: Settings array has shipping_logo_size: " . (isset($current_settings['shipping_logo_size']) ? 'YES' : 'NO') . " */
-            .mygls-shipping-method-logo {
-                display: inline-block !important;
-                max-width: {$logo_size}px !important;
-                max-height: {$logo_size}px !important;
-                min-width: unset !important;
-                min-height: unset !important;
-                width: {$logo_size}px !important;
-                height: auto !important;
-                margin-right: 10px !important;
-                vertical-align: middle !important;
-                object-fit: contain !important;
-            }
-
-            /* Extra specificity for logo size */
-            .mygls-section-shipping-method label .mygls-shipping-method-logo,
-            .mygls-section-shipping-method .woocommerce-shipping-methods li label img,
-            img.mygls-shipping-method-logo {
-                max-width: {$logo_size}px !important;
-                max-height: {$logo_size}px !important;
-                width: {$logo_size}px !important;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li:hover {
-                background: #f0f0f0;
-                border-color: #667eea;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li input[type=\"radio\"] {
-                margin-right: 10px;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li input[type=\"radio\"]:checked + label {
-                font-weight: 600;
-                color: #667eea;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods li.woocommerce-shipping-method-selected {
-                background: #f0f4ff;
-                border-color: #667eea;
-                box-shadow: 0 2px 4px rgba(102, 126, 234, 0.1);
-            }
-
-
-            .mygls-section-shipping-method .shipping-package-title {
-                margin: 0 0 8px 0;
-                font-size: 14px;
-                font-weight: 600;
-                color: #2d3748;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods label {
-                cursor: pointer;
-                display: inline-block;
-                width: calc(100% - 30px);
-            }
-
-            .mygls-section-shipping-method .shipping-method-description {
-                margin: 6px 0 0 32px;
-                font-size: 13px;
-                color: #4a5568;
-            }
-
-            .mygls-section-shipping-method .woocommerce-shipping-methods .amount {
-                font-weight: 600;
-                color: #2c3e50;
-            }
-
-            /* Privacy policy checkbox in payment section */
-            .mygls-privacy-checkbox-wrapper {
-                margin-top: 20px;
-                padding: 15px;
-                background: #f0f4ff;
-                border: 1px solid #667eea;
-                border-radius: 6px;
-            }
-
-            .mygls-privacy-policy-checkbox label {
-                font-size: 14px;
-                line-height: 1.6;
-            }
-
-            .mygls-privacy-policy-checkbox a {
-                color: #667eea;
-                text-decoration: underline;
-                font-weight: 600;
-            }
-
-            .mygls-privacy-policy-checkbox a:hover {
-                color: #764ba2;
-            }
-
-            /* Mobile order summary inside payment section */
-            .mygls-mobile-order-summary {
-                display: none;
-                margin-top: 16px;
-                padding: 16px;
-                background: #f9fafb;
-                border: 1px solid #e5e7eb;
-                border-radius: 10px;
-            }
-
-            .mygls-mobile-order-summary-header {
-                display: flex;
-                flex-direction: column;
-                gap: 6px;
-                margin-bottom: 12px;
-            }
-
-            .mygls-mobile-order-summary-actions {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 12px;
-                flex-wrap: wrap;
-            }
-
-            .mygls-mobile-order-summary-title {
-                font-weight: 700;
-                font-size: 15px;
-                color: #111827;
-            }
-
-            .mygls-mobile-order-summary-count {
-                font-size: 13px;
-                color: #6b7280;
-            }
-
-            .mygls-mobile-cart-link {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                padding: 8px 12px;
-                font-size: 13px;
-                font-weight: 600;
-                color: #667eea;
-                background: transparent;
-                border: 1px solid #c7d2fe;
-                border-radius: 6px;
-                cursor: pointer;
-            }
-
-            .mygls-mobile-cart-link:hover {
-                background: #eef2ff;
-            }
-
-            .mygls-mobile-order-summary-totals {
-                margin-top: 14px;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            }
-
-            .mygls-summary-line {
-                display: flex;
-                justify-content: space-between;
-                font-size: 13px;
-                color: #374151;
-            }
-
-            .mygls-summary-total {
-                font-weight: 700;
-                font-size: 14px;
-                color: #111827;
-            }
-
-            .mygls-cart-popup {
-                position: fixed;
-                inset: 0;
-                display: none;
-                align-items: center;
-                justify-content: center;
-                z-index: 9999;
-            }
-
-            .mygls-cart-popup.is-active {
-                display: flex;
-            }
-
-            .mygls-cart-popup__overlay {
-                position: absolute;
-                inset: 0;
-                background: rgba(15, 23, 42, 0.55);
-            }
-
-            .mygls-cart-popup__content {
-                position: relative;
-                width: min(92vw, 420px);
-                max-height: 80vh;
-                overflow: auto;
-                background: #fff;
-                border-radius: 12px;
-                padding: 18px;
-                z-index: 1;
-                box-shadow: 0 20px 40px rgba(0,0,0,0.2);
-            }
-
-            .mygls-cart-popup__header {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                margin-bottom: 12px;
-            }
-
-            .mygls-cart-popup__header h4 {
-                margin: 0;
-                font-size: 16px;
-                font-weight: 700;
-                color: #111827;
-            }
-
-            .mygls-cart-popup__close {
-                background: transparent;
-                border: none;
-                font-size: 22px;
-                line-height: 1;
-                cursor: pointer;
-                color: #6b7280;
-            }
-
-            .mygls-cart-popup__items {
-                list-style: none;
-                margin: 0;
-                padding: 0;
-                display: flex;
-                flex-direction: column;
-                gap: 12px;
-            }
-
-            .mygls-cart-popup__item {
-                display: grid;
-                grid-template-columns: 56px 1fr;
-                gap: 12px;
-                border: 1px solid #e5e7eb;
-                border-radius: 8px;
-                padding: 12px;
-            }
-
-            .mygls-cart-popup__thumb {
-                width: 56px;
-                height: 56px;
-                border-radius: 8px;
-                object-fit: cover;
-                background: #f3f4f6;
-            }
-
-            .mygls-cart-popup__item-thumb {
-                display: flex;
-                align-items: flex-start;
-                justify-content: center;
-            }
-
-            .mygls-cart-popup__item-details {
-                display: flex;
-                flex-direction: column;
-                gap: 6px;
-            }
-
-            .mygls-cart-popup__item-name {
-                font-weight: 600;
-                color: #111827;
-                margin-bottom: 6px;
-            }
-
-            .mygls-cart-popup__item-meta {
-                display: flex;
-                justify-content: space-between;
-                font-size: 13px;
-                color: #4b5563;
-            }
-
-            .mygls-cart-popup__item-attributes {
-                font-size: 12px;
-                color: #6b7280;
-            }
-
-            .mygls-cart-popup__item-bonus {
-                font-size: 12px;
-                color: #111827;
-                font-weight: 600;
-            }
-
-            body.mygls-cart-popup-open {
-                overflow: hidden;
-            }
-
-            /* Same as Billing Checkbox */
-            .mygls-same-as-billing-wrapper {
-                margin-bottom: 20px;
-                padding: 15px;
-                background: #f0f4ff;
-                border: 2px solid #667eea;
-                border-radius: 6px;
-            }
-
-            .mygls-same-as-billing-label {
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                cursor: pointer;
-                font-size: 15px;
-                font-weight: 600;
-                color: #2d3748;
-                margin: 0;
-            }
-
-            .mygls-same-as-billing-label input[type=\"checkbox\"] {
-                width: 20px;
-                height: 20px;
-                cursor: pointer;
-                margin: 0;
-            }
-
-            .mygls-same-as-billing-label span {
-                user-select: none;
-            }
-
-            /* Disabled shipping fields styling */
-            .mygls-shipping-fields-wrap[aria-disabled=\"true\"] {
-                opacity: 0.6;
-                pointer-events: none;
-            }
-
-            .mygls-shipping-fields-wrap.mygls-disabled input,
-            .mygls-shipping-fields-wrap.mygls-disabled textarea,
-            .mygls-shipping-fields-wrap.mygls-disabled select,
-            .mygls-shipping-fields-wrap .mygls-field-disabled,
-            .mygls-shipping-fields-wrap .mygls-field-disabled .select2-selection,
-            .mygls-shipping-fields-wrap .mygls-field-disabled .select2-selection__rendered,
-            .mygls-shipping-fields-wrap .mygls-field-disabled .select2-selection__arrow {
-                background-color: #f5f5f5 !important;
-                color: #999 !important;
-                cursor: not-allowed !important;
-                pointer-events: none !important;
-            }
-
-            .mygls-shipping-fields-wrap .mygls-field-disabled .select2-selection__rendered {
-                color: #999 !important;
-            }
-
-            /* Order Review Sidebar - Ultra Modern Clean Design */
-            .mygls-order-review-sidebar {
-                position: sticky;
-                top: 20px;
-                height: fit-content;
-            }
-
-            .mygls-order-review {
-                background: linear-gradient(135deg, #f8fafc 0%, #ffffff 100%);
-                border: none;
-                border-radius: 20px;
-                overflow: hidden;
-                box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-            }
-
-            .mygls-order-review-title {
-                margin: 0;
-                padding: 24px 28px;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                color: #fff;
-                font-size: 18px;
-                font-weight: 800;
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                letter-spacing: -0.03em;
-                text-transform: uppercase;
-                font-size: 14px;
-            }
-
-            .mygls-order-review-title .dashicons {
-                font-size: 24px;
-                width: 24px;
-                height: 24px;
-                opacity: 0.9;
-            }
-
-            .mygls-order-review-content {
-                padding: 0;
-            }
-
-            .mygls-order-review-shipping-line {
-                display: flex;
-                justify-content: space-between;
-                gap: 12px;
-                font-size: 14px;
-                line-height: 1.6;
-            }
-
-            .mygls-order-review-shipping-line + .mygls-order-review-shipping-line {
-                margin-top: 6px;
-            }
-
-            .mygls-order-review-shipping-line .woocommerce-Price-amount {
-                font-weight: 600;
-                color: #2d3748;
-            }
-
-            /* Modern Order Review Table - No Borders */
-            .mygls-order-review-sidebar .shop_table,
-            .woocommerce-checkout-review-order-table {
-                border: none !important;
-                margin: 0 !important;
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table thead {
-                display: none !important;
-            }
-
-            .woocommerce-checkout-review-order-table tbody tr {
-                border: none !important;
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table td {
-                padding: 18px 28px !important;
-                border: none !important;
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table .product-name {
-                font-size: 15px;
-                font-weight: 600;
-                color: #1f2937;
-                line-height: 1.6;
-            }
-
-            .woocommerce-checkout-review-order-table .product-name .product-quantity {
-                display: inline-block;
-                margin-left: 10px;
-                color: #9ca3af;
-                font-weight: 500;
-                font-size: 14px;
-            }
-
-            .woocommerce-checkout-review-order-table .product-total {
-                text-align: right;
-                font-weight: 700;
-                color: #111827;
-                font-size: 15px;
-            }
-
-            /* Modern Footer Rows - Clean, No Borders */
-            .woocommerce-checkout-review-order-table tfoot {
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot tr {
-                border: none !important;
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot tr:last-child {
-                background: linear-gradient(135deg, rgba(102, 126, 234, 0.08) 0%, rgba(118, 75, 162, 0.08) 100%) !important;
-                border-radius: 12px;
-                margin: 8px 20px;
-                display: table;
-                width: calc(100% - 40px) !important;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot tr:last-child th,
-            .woocommerce-checkout-review-order-table tfoot tr:last-child td {
-                display: table-cell !important;
-                border: none !important;
-                vertical-align: middle;
-                white-space: nowrap;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot th,
-            .woocommerce-checkout-review-order-table tfoot td {
-                padding: 16px 28px !important;
-                font-size: 14px;
-                border: none !important;
-                background: transparent !important;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot th {
-                font-weight: 500;
-                color: #6b7280;
-                text-align: left;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot td {
-                text-align: right;
-                font-weight: 700;
-                color: #374151;
-            }
-
-            /* Total Row - Special Ultra Modern Styling */
-            .woocommerce-checkout-review-order-table tfoot .order-total th {
-                font-size: 17px;
-                font-weight: 800;
-                color: #111827;
-                text-transform: uppercase;
-                letter-spacing: 0.05em;
-            }
-
-            .woocommerce-checkout-review-order-table tfoot .order-total td {
-                font-size: 22px;
-                font-weight: 800;
-                color: #667eea;
-                letter-spacing: -0.02em;
-            }
-
-            /* Product thumbnails in order review - Completely Hidden */
-            .woocommerce-checkout-review-order-table .product-thumbnail {
-                display: none !important;
-            }
-
-            .mygls-order-review-content #order_review {
-                display: block;
-                width: 100%;
-            }
-
-            .mygls-order-review-content .woocommerce-checkout-review-order {
-                display: block;
-                width: 100%;
-            }
-
-            .woocommerce-checkout-review-order-table {
-                width: 100%;
-                display: table;
-            }
-
-            /* Hide default WooCommerce elements when custom checkout is active */
-            .mygls-custom-checkout-active .woocommerce-billing-fields,
-            .mygls-custom-checkout-active .woocommerce-shipping-fields,
-            .mygls-custom-checkout-active .woocommerce-additional-fields {
-                display: none !important;
-            }
-
-            /* Hide shipping method selection from order review sidebar (but NOT shipping cost row) */
-            .mygls-custom-checkout-active .mygls-order-review-sidebar ul.woocommerce-shipping-methods,
-            .mygls-custom-checkout-active .mygls-order-review-sidebar .wc_payment_methods,
-            .mygls-custom-checkout-active .mygls-order-review-sidebar .woocommerce-checkout-payment,
-            .mygls-custom-checkout-active .mygls-order-review-sidebar .woocommerce-privacy-policy-text,
-            .mygls-custom-checkout-active .mygls-order-review-sidebar .woocommerce-terms-and-conditions-wrapper {
-                display: none !important;
-            }
-
-            /* Ensure shipping cost row is visible */
-            .woocommerce-checkout-review-order-table tr.woocommerce-shipping-totals,
-            .woocommerce-checkout-review-order-table tr.shipping {
-                display: table-row !important;
-            }
-
-            /* Hide WooCommerce default privacy policy text in payment section */
-            .mygls-section-payment .woocommerce-privacy-policy-text {
-                display: none !important;
-            }
-
-            /* Ensure order review table is always visible */
-            .mygls-order-review-sidebar .shop_table,
-            .mygls-order-review-sidebar .woocommerce-checkout-review-order-table,
-            .mygls-order-review-content table.shop_table {
-                display: table !important;
-                width: 100% !important;
-                visibility: visible !important;
-                opacity: 1 !important;
-                border-collapse: collapse !important;
-            }
-
-            .mygls-order-review-sidebar .shop_table thead,
-            .mygls-order-review-sidebar .shop_table tbody,
-            .mygls-order-review-sidebar .shop_table tfoot,
-            .mygls-order-review-content table.shop_table thead,
-            .mygls-order-review-content table.shop_table tbody,
-            .mygls-order-review-content table.shop_table tfoot {
-                display: table-row-group !important;
-            }
-
-            .mygls-order-review-sidebar .shop_table tr,
-            .mygls-order-review-content table.shop_table tr {
-                display: table-row !important;
-            }
-
-            .mygls-order-review-sidebar .shop_table th,
-            .mygls-order-review-sidebar .shop_table td,
-            .mygls-order-review-content table.shop_table th,
-            .mygls-order-review-content table.shop_table td {
-                display: table-cell !important;
-                padding: 10px !important;
-            }
-
-            /* Place order button visibility */
-            /* Show in payment section always */
-            .mygls-section-payment #place_order,
-            .mygls-section-payment .place-order {
-                display: block !important;
-                width: 100% !important;
-                margin-top: 20px !important;
-            }
-
-            /* Hide in order review sidebar */
-            .mygls-order-review-sidebar #place_order,
-            .mygls-order-review-sidebar .place-order,
-            .mygls-order-review-sidebar .woocommerce-checkout-payment #place_order {
-                display: none !important;
-            }
-
-            /* Hide back to cart link in payment section */
-            .mygls-section-payment .woocommerce-button--previous,
-            .mygls-section-payment a.woocommerce-button--previous {
-                display: none !important;
-            }
-
-            /* Responsive adjustments */
-            @media (max-width: 992px) {
-                .mygls-custom-checkout-container {
-                    grid-template-columns: 1fr;
-                    margin: 0;
-                    width: 100%;
-                }
-
-                .mygls-checkout-sections,
-                .mygls-checkout-section {
-                    width: 100%;
-                }
-
-                /* Hide order summary completely on mobile */
-                .mygls-order-review-sidebar {
-                    display: none !important;
-                }
-
-                .mygls-mobile-order-summary {
-                    display: block;
-                }
-
-                .mygls-mobile-order-summary-totals,
-                .mygls-summary-line {
-                    font-size: 13px;
-                }
-
-                .mygls-cart-popup__content {
-                    width: 100vw;
-                    max-width: 100vw;
-                    max-height: 85vh;
-                    border-radius: 0;
-                }
-            }
-
-            @media (max-width: 768px) {
-                .mygls-checkout-section {
-                    border-radius: 4px;
-                }
-
-                .mygls-section-title {
-                    padding: 12px 15px;
-                    font-size: 14px;
-                }
-
-                .mygls-section-content {
-                    padding: 15px;
-                }
-            }
-
-        ";
-
-        wp_add_inline_style('mygls-frontend-css', $custom_css);
+        wp_enqueue_style(
+            'mygls-custom-checkout-css',
+            MYGLS_PLUGIN_URL . 'assets/css/custom-checkout.css',
+            ['mygls-frontend-css'],
+            MYGLS_VERSION
+        );
+        wp_add_inline_style('mygls-custom-checkout-css', ':root{--mygls-logo-size:' . $logo_size . 'px}');
     }
 
     /**
      * Enqueue custom checkout scripts
      */
     public function enqueue_custom_scripts() {
-        if (!is_checkout()) {
+        if (!mygls_is_checkout_form()) {
             return;
         }
 
@@ -1532,7 +778,12 @@ class Controller {
             true
         );
 
+        // Changing the payment method only affects the total when there is a COD fee
+        $cod_fee_active = ($this->settings['cod_fee_enabled'] ?? '0') === '1'
+            && (float) ($this->settings['cod_fee_amount'] ?? 0) > 0;
+
         $settings = [
+            'refreshOnPaymentChange' => (bool) apply_filters('mygls_refresh_on_payment_change', $cod_fee_active),
             'loadingMessage'    => __('Betöltés...', 'mygls-woocommerce'),
             'placeholderMarkup' => '<div class="mygls-checkout-section mygls-section-loading"><div class="mygls-section-content"><p class="mygls-loading-message"></p></div></div>',
         ];

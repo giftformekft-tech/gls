@@ -110,7 +110,7 @@ class Selector {
         <div class="mygls-parcelshop-selector" data-shipping-method="<?php echo esc_attr($method->get_id()); ?>" style="display: none;">
             <div class="mygls-parcelshop-trigger">
                 <button type="button" class="button mygls-select-parcelshop" data-method-id="<?php echo esc_attr($method->get_id()); ?>">
-                    <span class="dashicons dashicons-location-alt"></span>
+                    <?php echo mygls_icon('map'); ?>
                     <?php _e('Csomagpont kiválasztása', 'mygls-woocommerce'); ?>
                 </button>
 
