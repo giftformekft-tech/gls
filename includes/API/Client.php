@@ -309,11 +309,12 @@ class Client {
         }
 
         // SMS service if phone provided
-        if (!empty($order->get_billing_phone())) {
+        $customer_phone = $this->formatPhoneNumber($order->get_billing_phone());
+        if ($customer_phone !== '') {
             $services[] = [
                 'Code' => 'SM2',
                 'SM2Parameter' => [
-                    'Value' => $this->formatPhoneNumber($order->get_billing_phone())
+                    'Value' => $customer_phone
                 ]
             ];
         }
@@ -338,15 +339,16 @@ class Client {
         // For PSD service, ContactName, ContactPhone, ContactEmail are MANDATORY
         // Ensure these fields are never empty
         $contact_name = $order->get_formatted_billing_full_name();
-        $contact_phone = $this->formatPhoneNumber($order->get_billing_phone());
+        $contact_phone = $customer_phone;
         $contact_email = $order->get_billing_email();
 
         // Fallback values if empty (required for PSD service)
         if (empty($contact_name)) {
             $contact_name = $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name();
         }
-        if (empty($contact_phone)) {
-            $contact_phone = '+36301234567'; // Fallback phone (should be configured in settings)
+        if ($contact_phone === '' && $use_parcelshop) {
+            // Never send a made-up number: use the shop's own contact phone
+            $contact_phone = $this->formatPhoneNumber($settings['sender_contact_phone'] ?? '');
         }
         if (empty($contact_email)) {
             $contact_email = get_option('admin_email'); // Fallback to admin email
@@ -437,17 +439,28 @@ class Client {
      * Format phone number to international format
      */
     private function formatPhoneNumber($phone) {
-        $phone = preg_replace('/[^0-9+]/', '', $phone);
-        
-        // Add +36 if starts with 06 or 36
-        if (strpos($phone, '06') === 0) {
-            $phone = '+36' . substr($phone, 2);
-        } elseif (strpos($phone, '36') === 0) {
-            $phone = '+' . $phone;
-        } elseif (strpos($phone, '+') !== 0) {
-            $phone = '+36' . $phone;
+        $phone = trim((string) $phone);
+        $has_plus = strpos(ltrim($phone, '( '), '+') === 0;
+        $digits = preg_replace('/\D/', '', $phone);
+
+        // No usable number: return empty so callers can skip the phone
+        if ($digits === '') {
+            return '';
         }
-        
+
+        if ($has_plus) {
+            $phone = '+' . $digits;
+        } elseif (strpos($digits, '00') === 0) {
+            // 0036... / 0043... = international prefix
+            $phone = '+' . substr($digits, 2);
+        } elseif (strpos($digits, '06') === 0) {
+            $phone = '+36' . substr($digits, 2);
+        } elseif (strpos($digits, '36') === 0) {
+            $phone = '+' . $digits;
+        } else {
+            $phone = '+36' . $digits;
+        }
+
         return $phone;
     }
     

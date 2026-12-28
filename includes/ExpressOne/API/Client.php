@@ -182,14 +182,28 @@ class Client {
      * Format phone number
      */
     private function formatPhoneNumber($phone) {
-        $phone = preg_replace('/[^0-9+]/', '', $phone);
-        if (strpos($phone, '06') === 0) {
-            $phone = '+36' . substr($phone, 2);
-        } elseif (strpos($phone, '36') === 0) {
-            $phone = '+' . $phone;
-        } elseif (strpos($phone, '+') !== 0) {
-            $phone = '+36' . $phone;
+        $phone = trim((string) $phone);
+        $has_plus = strpos(ltrim($phone, '( '), '+') === 0;
+        $digits = preg_replace('/\D/', '', $phone);
+
+        // No usable number: return empty so callers can skip the phone
+        if ($digits === '') {
+            return '';
         }
+
+        if ($has_plus) {
+            $phone = '+' . $digits;
+        } elseif (strpos($digits, '00') === 0) {
+            // 0036... / 0043... = international prefix
+            $phone = '+' . substr($digits, 2);
+        } elseif (strpos($digits, '06') === 0) {
+            $phone = '+36' . substr($digits, 2);
+        } elseif (strpos($digits, '36') === 0) {
+            $phone = '+' . $digits;
+        } else {
+            $phone = '+36' . $digits;
+        }
+
         return substr($phone, 0, 20); // API max 20 kar
     }
 

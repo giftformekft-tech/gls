@@ -2,7 +2,8 @@
 /**
  * Delivery Status Sync (Cron)
  * 6 óránként lekérdezi a GLS / Express One API-t és ha a csomag kézbesítve,
- * átállítja a WooCommerce rendelés státuszát "teljesítve"-re.
+ * átállítja a WooCommerce rendelés státuszát "teljesítve"-re, ha pedig
+ * a feladóhoz visszakerült, "visszaküldve"-re.
  */
 
 namespace MyGLS\Cron;
@@ -12,6 +13,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 class DeliveryStatusSync {
+
+    /** Végállapotok; a label tábla status mezőjébe is ezek kerülnek. */
+    private const DELIVERED = 'delivered';
+    private const RETURNED  = 'returned';
+
+    // GLS státuszkódok (MyGLS API, Appendix G)
+    private const GLS_DELIVERED_CODES = [ 5, 58, 92 ]; // 58 = szomszédnak átadva
+    private const GLS_RETURNED_CODES  = [ 23, 40 ];    // visszaküldve a feladónak
+
+    // Express One küldemény állapotok (get_parcel_history, "state")
+    private const EONE_STATE_RETURNING = 1;            // élővissza: még úton van visszafelé
+    private const EONE_STATES_RETURNED = [ 2, 3 ];     // véglegvissza
+    private const EONE_STATE_DELIVERED = 4;
 
     public function __construct() {
         add_action( 'mygls_sync_delivery_statuses', [ $this, 'run' ] );
@@ -55,8 +69,8 @@ class DeliveryStatusSync {
                 continue;
             }
 
-            // Már rögzített "delivered" → kihagyjuk
-            if ( $label->status === 'delivered' ) {
+            // Már rögzített végállapot → kihagyjuk
+            if ( in_array( $label->status, [ self::DELIVERED, self::RETURNED ], true ) ) {
                 continue;
             }
 
@@ -65,17 +79,15 @@ class DeliveryStatusSync {
 
             mygls_log( "DeliveryStatusSync: #{$order_id} – carrier={$carrier}, parcel={$parcel_number}", 'debug' );
 
-            $is_delivered = false;
-
             if ( $carrier === 'expressone' ) {
-                $is_delivered = $this->check_expressone( $parcel_number, $eone_client );
+                $outcome = $this->check_expressone( $parcel_number, $eone_client );
             } else {
                 // GLS (alapértelmezett)
-                $is_delivered = $this->check_gls( $parcel_number, $gls_client );
+                $outcome = $this->check_gls( $parcel_number, $gls_client );
             }
 
-            if ( $is_delivered ) {
-                $this->mark_order_completed( $order_id, $label->id, $carrier, $parcel_number );
+            if ( $outcome !== null ) {
+                $this->close_order( $order_id, $label->id, $carrier, $parcel_number, $outcome );
             }
         }
 
@@ -89,25 +101,25 @@ class DeliveryStatusSync {
     /**
      * @param string          $parcel_number
      * @param \MyGLS\API\Client|null $client  (referencia – csak egyszer példányosítjuk)
-     * @return bool
+     * @return string|null  self::DELIVERED, self::RETURNED, vagy null ha még úton van
      */
     private function check_gls( $parcel_number, &$client ) {
         if ( $client === null ) {
             if ( ! function_exists( 'mygls_get_api_client' ) ) {
-                return false;
+                return null;
             }
             $client = mygls_get_api_client();
         }
 
         if ( ! $client ) {
-            return false;
+            return null;
         }
 
         $result = $client->getParcelStatuses( $parcel_number );
 
         if ( isset( $result['error'] ) ) {
             mygls_log( "DeliveryStatusSync GLS hiba ({$parcel_number}): " . $result['error'], 'error' );
-            return false;
+            return null;
         }
 
         // Debug: nyers API válasz naplózása
@@ -119,18 +131,24 @@ class DeliveryStatusSync {
 
         mygls_log( "DeliveryStatusSync GLS státuszok ({$parcel_number}): " . wp_json_encode( $status_list ), 'debug' );
 
+        $codes = [];
         foreach ( $status_list as $status ) {
-            // GLS API numerikus státuszkódokat küld (Appendix G):
-            // 5 = kézbesítve, 92 = kézbesítve
-            $code = (int) ( $status['StatusCode'] ?? 0 );
-            mygls_log( "DeliveryStatusSync GLS státuszkód ({$parcel_number}): {$code}", 'debug' );
-            if ( in_array( $code, [ 5, 92 ], true ) ) {
-                mygls_log( "DeliveryStatusSync GLS kézbesítve (kód={$code}): {$parcel_number}", 'info' );
-                return true;
-            }
+            $codes[] = (int) ( $status['StatusCode'] ?? 0 );
         }
 
-        return false;
+        // A visszaküldés az erősebb: ilyenkor a "kézbesítve" kód a feladónak
+        // való visszaadást (vagy a visszaküldés előtti átadást) jelentheti.
+        if ( array_intersect( $codes, self::GLS_RETURNED_CODES ) ) {
+            mygls_log( "DeliveryStatusSync GLS visszaküldve: {$parcel_number}", 'info' );
+            return self::RETURNED;
+        }
+
+        if ( array_intersect( $codes, self::GLS_DELIVERED_CODES ) ) {
+            mygls_log( "DeliveryStatusSync GLS kézbesítve: {$parcel_number}", 'info' );
+            return self::DELIVERED;
+        }
+
+        return null;
     }
 
     // -------------------------------------------------------------------------
@@ -140,69 +158,79 @@ class DeliveryStatusSync {
     /**
      * @param string                      $parcel_number
      * @param \ExpressOne\API\Client|null $client  (referencia)
-     * @return bool
+     * @return string|null  self::DELIVERED, self::RETURNED, vagy null ha még úton van
      */
     private function check_expressone( $parcel_number, &$client ) {
         if ( $client === null ) {
             if ( ! class_exists( 'ExpressOne\\API\\Client' ) ) {
-                return false;
+                return null;
             }
             $client = new \ExpressOne\API\Client();
         }
 
-        // --- 1. próba: get_parcel_status (utolsó esemény) ---
-        $result = $client->getParcelStatus( $parcel_number );
+        // --- 1. próba: get_parcel_history ---
+        // Ez megy előre, mert csak ennek a "state" mezője különbözteti meg
+        // a visszaküldött csomagot a címzettnek kézbesítettől.
+        $result   = $client->getParcelHistory( $parcel_number );
+        $response = isset( $result['error'] ) ? [] : ( $result['response'] ?? [] );
 
-        if ( ! isset( $result['error'] ) ) {
-            $response   = $result['response'] ?? [];
-            $event_code = $response['event_code'] ?? '';
-            $event_name = mb_strtolower( $response['event_name'] ?? '', 'UTF-8' );
-
-            // DEL = Kézbesítve, DLV = Kézbesítve
-            // POD = Proof of Delivery
-            if ( in_array( strtoupper( $event_code ), [ 'DEL', 'DLV', 'POD' ], true ) || strpos( $event_name, 'sikeres kézbesítés' ) !== false ) {
-                mygls_log( "DeliveryStatusSync EOne kézbesítve (status): {$parcel_number} [{$event_code}]", 'info' );
-                return true;
-            }
-        }
-
-        // --- 2. próba: get_parcel_history ---
-        $history_result = $client->getParcelHistory( $parcel_number );
-
-        if ( ! isset( $history_result['error'] ) && !empty( $history_result['response'] ) ) {
-            $response = $history_result['response'];
+        if ( ! empty( $response ) ) {
             $state = (int) ( $response['state'] ?? -1 );
-            
-            if ( $state === 4 ) {
-                mygls_log( "DeliveryStatusSync EOne kézbesítve (history state=4): {$parcel_number}", 'info' );
-                return true;
+
+            if ( in_array( $state, self::EONE_STATES_RETURNED, true ) ) {
+                mygls_log( "DeliveryStatusSync EOne visszaküldve (state={$state}): {$parcel_number}", 'info' );
+                return self::RETURNED;
+            }
+
+            if ( $state === self::EONE_STATE_RETURNING ) {
+                return null;
+            }
+
+            if ( $state === self::EONE_STATE_DELIVERED ) {
+                mygls_log( "DeliveryStatusSync EOne kézbesítve (state={$state}): {$parcel_number}", 'info' );
+                return self::DELIVERED;
             }
 
             // Alternatíva: az esemény-listából is megállapítható
-            $history = $response['history'] ?? [];
-            foreach ( $history as $event ) {
-                $ec = strtoupper( $event['event_code'] ?? '' );
-                $en = mb_strtolower( $event['event_name'] ?? '', 'UTF-8' );
-                
-                if ( in_array( $ec, [ 'DEL', 'DLV', 'POD' ], true ) || strpos( $en, 'sikeres kézbesítés' ) !== false ) {
-                    mygls_log( "DeliveryStatusSync EOne kézbesítve (history event): {$parcel_number} [{$ec}]", 'info' );
-                    return true;
+            foreach ( $response['history'] ?? [] as $event ) {
+                if ( $this->is_expressone_delivery_event( $event ) ) {
+                    mygls_log( "DeliveryStatusSync EOne kézbesítve (history event): {$parcel_number}", 'info' );
+                    return self::DELIVERED;
                 }
             }
         }
 
-        return false;
+        // --- 2. próba: get_parcel_status (utolsó esemény) ---
+        $result = $client->getParcelStatus( $parcel_number );
+
+        if ( ! isset( $result['error'] ) && $this->is_expressone_delivery_event( $result['response'] ?? [] ) ) {
+            mygls_log( "DeliveryStatusSync EOne kézbesítve (status): {$parcel_number}", 'info' );
+            return self::DELIVERED;
+        }
+
+        return null;
     }
 
+    /**
+     * DEL / DLV = kézbesítve, POD = Proof of Delivery
+     */
+    private function is_expressone_delivery_event( $event ) {
+        $code = strtoupper( $event['event_code'] ?? '' );
+        $name = mb_strtolower( $event['event_name'] ?? '', 'UTF-8' );
+
+        return in_array( $code, [ 'DEL', 'DLV', 'POD' ], true ) || strpos( $name, 'sikeres kézbesítés' ) !== false;
+    }
 
     // -------------------------------------------------------------------------
     // Rendelés lezárása
     // -------------------------------------------------------------------------
 
     /**
-     * Rendelés átállítása "teljesítve"-re, label rekord frissítése.
+     * Rendelés átállítása a csomag végállapota szerint, label rekord frissítése.
+     *
+     * @param string $outcome  self::DELIVERED vagy self::RETURNED
      */
-    private function mark_order_completed( $order_id, $label_db_id, $carrier, $parcel_number ) {
+    private function close_order( $order_id, $label_db_id, $carrier, $parcel_number, $outcome ) {
         $order = wc_get_order( $order_id );
         if ( ! $order ) {
             return;
@@ -213,22 +241,25 @@ class DeliveryStatusSync {
             return;
         }
 
-        $order->update_status(
-            'completed',
-            sprintf(
-                __( '%s csomag kézbesítve – automatikusan teljesítve. Csomagszám: %s', 'mygls-woocommerce' ),
-                strtoupper( $carrier ),
-                $parcel_number
-            )
-        );
+        if ( $outcome === self::RETURNED ) {
+            $new_status = 'visszakuldve';
+            /* translators: 1: carrier, 2: parcel number */
+            $note = __( '%1$s csomag visszakerült a feladóhoz. Csomagszám: %2$s', 'mygls-woocommerce' );
+        } else {
+            $new_status = 'completed';
+            /* translators: 1: carrier, 2: parcel number */
+            $note = __( '%1$s csomag kézbesítve – automatikusan teljesítve. Csomagszám: %2$s', 'mygls-woocommerce' );
+        }
 
-        mygls_log( "DeliveryStatusSync: #{$order_id} rendelés teljesítve ({$carrier} / {$parcel_number})", 'info' );
+        $order->update_status( $new_status, sprintf( $note, strtoupper( $carrier ), $parcel_number ) );
+
+        mygls_log( "DeliveryStatusSync: #{$order_id} rendelés → {$new_status} ({$carrier} / {$parcel_number})", 'info' );
 
         // Label tábla frissítése
         global $wpdb;
         $wpdb->update(
             $wpdb->prefix . 'mygls_labels',
-            [ 'status' => 'delivered' ],
+            [ 'status' => $outcome ],
             [ 'id'     => $label_db_id ],
             [ '%s' ],
             [ '%d' ]

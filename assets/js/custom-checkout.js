@@ -64,16 +64,8 @@
     }
 
     function updateShipToDifferentAddressFlag(shipsToDifferent) {
-        var $hiddenField = $('#ship_to_different_address');
-
-        if ($hiddenField.length) {
-            $hiddenField.val(shipsToDifferent ? '1' : '0');
-        }
-
-        var $defaultCheckbox = $('#ship-to-different-address-checkbox');
-        if ($defaultCheckbox.length) {
-            $defaultCheckbox.prop('checked', shipsToDifferent);
-        }
+        // WooCommerce checkout.js reads this checkbox when it recalculates shipping
+        $('#ship-to-different-address-checkbox').prop('checked', shipsToDifferent);
     }
 
     function setSectionVisibility() {
@@ -491,85 +483,6 @@
         } else if ($anchor.length) {
             $summary.insertAfter($anchor);
         }
-
-        isMovingMobileSummary = false;
-    }
-
-    function attachMobileOrderSummaryObserver() {
-        if (mobileOrderSummaryObserver) {
-            mobileOrderSummaryObserver.disconnect();
-            mobileOrderSummaryObserver = null;
-        }
-
-        if (!window.matchMedia('(max-width: 992px)').matches) {
-            return;
-        }
-
-        if (typeof MutationObserver === 'undefined') {
-            return;
-        }
-
-        var paymentNode = document.getElementById('payment');
-        if (!paymentNode) {
-            return;
-        }
-
-        mobileOrderSummaryObserver = new MutationObserver(function () {
-            if (isMovingMobileSummary) {
-                return;
-            }
-
-            mobileOrderSummaryObserver.disconnect();
-            moveMobileOrderSummary();
-            window.setTimeout(function () {
-                attachMobileOrderSummaryObserver();
-            }, 50);
-        });
-
-        mobileOrderSummaryObserver.observe(paymentNode, {
-            childList: true,
-            subtree: true
-        });
-    }
-
-    function attachMobileOrderSummaryObserver() {
-        if (mobileOrderSummaryObserver) {
-            mobileOrderSummaryObserver.disconnect();
-            mobileOrderSummaryObserver = null;
-        }
-
-        if (!window.matchMedia('(max-width: 992px)').matches) {
-            return;
-        }
-
-        if (typeof MutationObserver === 'undefined') {
-            return;
-        }
-
-        var paymentNode = document.getElementById('payment');
-        if (!paymentNode) {
-            return;
-        }
-
-        mobileOrderSummaryObserver = new MutationObserver(function () {
-            moveMobileOrderSummary();
-        });
-
-        mobileOrderSummaryObserver.observe(paymentNode, {
-            childList: true,
-            subtree: true
-        });
-    }
-
-    function scheduleMobileOrderSummaryMove() {
-        if (mobileOrderSummaryMoveTimer) {
-            window.clearTimeout(mobileOrderSummaryMoveTimer);
-        }
-
-        mobileOrderSummaryMoveTimer = window.setTimeout(function () {
-            moveMobileOrderSummary();
-            mobileOrderSummaryMoveTimer = null;
-        }, 150);
     }
 
     function scheduleMobileOrderSummaryMove() {

@@ -16,6 +16,9 @@ if (!$checkout->is_registration_enabled() && $checkout->is_registration_required
     return;
 }
 
+// Coupon form: must stay outside the checkout form, forms cannot be nested.
+woocommerce_checkout_coupon_form();
+
 ?>
 
 <form name="checkout" method="post" class="checkout woocommerce-checkout mygls-custom-checkout-active" action="<?php echo esc_url(wc_get_checkout_url()); ?>" enctype="multipart/form-data">

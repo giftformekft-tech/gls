@@ -62,6 +62,9 @@ class Controller {
         // Prevent parcelshop selector from rendering inside shipping method list when custom checkout is active
         add_filter('mygls_show_parcelshop_selector', [$this, 'maybe_hide_inline_parcelshop_selector'], 10, 2);
 
+        // Tell WooCommerce when the customer entered a separate shipping address
+        add_action('woocommerce_checkout_process', [$this, 'sync_ship_to_different_address'], 1);
+
         // Privacy policy checkbox validation
         add_action('woocommerce_checkout_process', [$this, 'validate_privacy_checkbox']);
 
@@ -248,6 +251,7 @@ class Controller {
                 foreach ($checkout->get_checkout_fields('billing') as $key => $field) {
                     woocommerce_form_field($key, $field, $checkout->get_value($key));
                 }
+                echo $this->get_account_fields_markup($checkout);
                 echo '</div>';
                 echo '</div>';
                 return ob_get_clean();
@@ -282,10 +286,21 @@ class Controller {
                 echo '</h3>';
                 echo '<div class="mygls-section-content">';
 
+                $ship_to_different = $this->is_different_shipping_address_posted();
+
+                // Marks in the posted data that this form was shown to the customer
+                echo '<input type="hidden" name="mygls_shipping_form" value="1" />';
+
+                // Native WooCommerce flag, kept in sync by custom-checkout.js. Without it
+                // WooCommerce overwrites the shipping address with the billing address.
+                echo '<div id="ship-to-different-address" style="display:none" aria-hidden="true">';
+                echo '<input type="checkbox" id="ship-to-different-address-checkbox" name="ship_to_different_address" value="1" tabindex="-1" ' . checked($ship_to_different, true, false) . ' />';
+                echo '</div>';
+
                 // Add checkbox for "same as billing"
                 echo '<div class="mygls-same-as-billing-wrapper">';
                 echo '<label class="mygls-same-as-billing-label">';
-                echo '<input type="checkbox" id="mygls_same_as_billing" name="mygls_same_as_billing" checked="checked" />';
+                echo '<input type="checkbox" id="mygls_same_as_billing" name="mygls_same_as_billing" ' . checked($ship_to_different, false, false) . ' />';
                 echo '<span>' . esc_html__('Megegyezik a számlázási adatokkal', 'mygls-woocommerce') . '</span>';
                 echo '</label>';
                 echo '</div>';
@@ -411,6 +426,12 @@ class Controller {
                     <span><?php echo esc_html__('Részösszeg', 'mygls-woocommerce'); ?></span>
                     <span><?php echo wp_kses_post(wc_price($subtotal)); ?></span>
                 </div>
+                <?php foreach ($cart->get_coupons() as $coupon) : ?>
+                    <div class="mygls-summary-line mygls-summary-coupon">
+                        <span><?php wc_cart_totals_coupon_label($coupon); ?></span>
+                        <span><?php wc_cart_totals_coupon_html($coupon); ?></span>
+                    </div>
+                <?php endforeach; ?>
                 <div class="mygls-summary-line">
                     <span><?php echo esc_html__('Szállítás', 'mygls-woocommerce'); ?></span>
                     <span><?php echo wp_kses_post(wc_price($shipping_total)); ?></span>
@@ -689,7 +710,14 @@ class Controller {
 
     public function register_checkout_fragments($fragments) {
         $fragments['div#mygls-shipping-methods'] = $this->get_shipping_methods_markup();
-        $fragments['#mygls-section-wrapper-shipping'] = $this->get_section_wrapper_markup('shipping');
+
+        // Do not redraw a shipping form the customer is already filling in: it would
+        // discard what they typed. custom-checkout.js hides it for parcelshop delivery.
+        $posted = $this->get_posted_checkout_data();
+        if (empty($posted['mygls_shipping_form']) || !WC()->cart || !WC()->cart->needs_shipping()) {
+            $fragments['#mygls-section-wrapper-shipping'] = $this->get_section_wrapper_markup('shipping');
+        }
+
         $fragments['#mygls-section-wrapper-parcelshop'] = $this->get_section_wrapper_markup('parcelshop');
         $fragments['#mygls-section-wrapper-payment'] = $this->get_section_wrapper_markup('payment');
 
@@ -1611,6 +1639,91 @@ class Controller {
         }
 
         return false;
+    }
+
+    /**
+     * Checkout form values, from either the order submit or the update_order_review AJAX call
+     */
+    private function get_posted_checkout_data(): array {
+        if (isset($_POST['post_data']) && is_string($_POST['post_data'])) {
+            parse_str(wp_unslash($_POST['post_data']), $data);
+            return $data;
+        }
+
+        return wp_unslash($_POST);
+    }
+
+    /**
+     * Whether the shipping form was shown and the customer unticked "same as billing"
+     */
+    private function is_different_shipping_address_posted(): bool {
+        $data = $this->get_posted_checkout_data();
+
+        return !empty($data['mygls_shipping_form']) && empty($data['mygls_same_as_billing']);
+    }
+
+    /**
+     * Set WooCommerce's ship_to_different_address flag before it reads the posted data.
+     * The order must not depend on JavaScript having kept the hidden checkbox in sync.
+     */
+    public function sync_ship_to_different_address() {
+        if (empty($_POST['mygls_shipping_form'])) {
+            return;
+        }
+
+        $enabled_methods = array_filter((array) ($this->settings['parcelshop_enabled_methods'] ?? []));
+        $is_parcelshop = false;
+        foreach ((array) wc_clean(wp_unslash($_POST['shipping_method'] ?? [])) as $method_id) {
+            if ($this->is_parcelshop_method((string) $method_id, $enabled_methods)) {
+                $is_parcelshop = true;
+                break;
+            }
+        }
+
+        if (!$is_parcelshop && $this->is_different_shipping_address_posted()) {
+            $_POST['ship_to_different_address'] = '1';
+        } else {
+            unset($_POST['ship_to_different_address']);
+        }
+    }
+
+    /**
+     * Account creation fields, same markup as WooCommerce's form-billing.php
+     * so that its checkout.js can toggle them
+     */
+    private function get_account_fields_markup($checkout): string {
+        if (is_user_logged_in() || !$checkout->is_registration_enabled()) {
+            return '';
+        }
+
+        ob_start();
+        ?>
+        <div class="woocommerce-account-fields">
+            <?php if (!$checkout->is_registration_required()) : ?>
+                <p class="form-row form-row-wide create-account">
+                    <label class="woocommerce-form__label woocommerce-form__label-for-checkbox checkbox">
+                        <input class="woocommerce-form__input woocommerce-form__input-checkbox input-checkbox" id="createaccount" <?php checked(true === $checkout->get_value('createaccount') || true === apply_filters('woocommerce_create_account_default_checked', false)); ?> type="checkbox" name="createaccount" value="1" />
+                        <span><?php esc_html_e('Create an account?', 'woocommerce'); ?></span>
+                    </label>
+                </p>
+            <?php endif; ?>
+
+            <?php do_action('woocommerce_before_checkout_registration_form', $checkout); ?>
+
+            <?php $account_fields = $checkout->get_checkout_fields('account'); ?>
+            <?php if ($account_fields) : ?>
+                <div class="create-account">
+                    <?php foreach ($account_fields as $key => $field) : ?>
+                        <?php woocommerce_form_field($key, $field, $checkout->get_value($key)); ?>
+                    <?php endforeach; ?>
+                    <div class="clear"></div>
+                </div>
+            <?php endif; ?>
+
+            <?php do_action('woocommerce_after_checkout_registration_form', $checkout); ?>
+        </div>
+        <?php
+        return ob_get_clean();
     }
 
     /**

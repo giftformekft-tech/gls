@@ -3,7 +3,7 @@
  * Plugin Name: GLS & Express One WooCommerce Integration
  * Plugin URI: https://github.com/giftformekft-tech/gls
  * Description: GLS és Express One szállítási címkék és csomagpont választó WooCommerce-hez
- * Version: 1.2.2
+ * Version: 1.2.3
  * Author: GiftForMe Kft
  * Author URI: https://giftforme.hu
  * License: GPL v2 or later
@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MYGLS_VERSION', '1.2.2');
+define('MYGLS_VERSION', '1.2.3');
 define('MYGLS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MYGLS_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('MYGLS_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -192,7 +192,7 @@ function mygls_register_shipping_method($methods) {
 add_filter('woocommerce_shipping_methods', 'mygls_register_shipping_method');
 
 /**
- * Register custom order status "Szállítás alatt"
+ * Register custom order statuses "Szállítás alatt" and "Visszaküldve"
  */
 add_action('init', 'mygls_register_szallitas_alatt_status');
 function mygls_register_szallitas_alatt_status() {
@@ -205,6 +205,17 @@ function mygls_register_szallitas_alatt_status() {
         /* translators: %s: number of orders */
         'label_count'               => _n_noop('Szállítás alatt <span class="count">(%s)</span>', 'Szállítás alatt <span class="count">(%s)</span>', 'mygls-woocommerce')
     ));
+
+    // Set by the delivery sync when the carrier returned the parcel to the sender
+    register_post_status('wc-visszakuldve', array(
+        'label'                     => _x('Visszaküldve', 'Order status', 'mygls-woocommerce'),
+        'public'                    => true,
+        'exclude_from_search'       => false,
+        'show_in_admin_all_list'    => true,
+        'show_in_admin_status_list' => true,
+        /* translators: %s: number of orders */
+        'label_count'               => _n_noop('Visszaküldve <span class="count">(%s)</span>', 'Visszaküldve <span class="count">(%s)</span>', 'mygls-woocommerce')
+    ));
 }
 
 add_filter('wc_order_statuses', 'mygls_add_szallitas_alatt_to_order_statuses');
@@ -214,6 +225,7 @@ function mygls_add_szallitas_alatt_to_order_statuses($order_statuses) {
         $new_order_statuses[$key] = $status;
         if ('wc-processing' === $key) {
             $new_order_statuses['wc-szallitas-alatt'] = _x('Szállítás alatt', 'Order status', 'mygls-woocommerce');
+            $new_order_statuses['wc-visszakuldve'] = _x('Visszaküldve', 'Order status', 'mygls-woocommerce');
         }
     }
     return $new_order_statuses;

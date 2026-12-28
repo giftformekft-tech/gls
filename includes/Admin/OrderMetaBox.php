@@ -214,6 +214,10 @@ class OrderMetaBox {
             background: #d4edda;
             color: #155724;
         }
+        .mygls-status-returned {
+            background: #f8d7da;
+            color: #721c24;
+        }
         .mygls-status-pending {
             background: #fff3cd;
             color: #856404;
