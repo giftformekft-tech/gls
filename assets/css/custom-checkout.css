@@ -172,26 +172,80 @@ img.mygls-shipping-method-logo {
 }
 
 /* Privacy policy checkbox in payment section */
-.mygls-privacy-checkbox-wrapper {
-    margin-top: 20px;
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper {
+    margin: 20px 0 0;
+    padding: 0;
+}
+
+.mygls-section-payment #payment .mygls-privacy-checkbox-wrapper {
+    margin: 10px 0 20px;
+    padding: 0;
+}
+
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row,
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox {
+    display: block;
+    float: none;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
     padding: 15px;
     background: #f0f4ff;
     border: 1px solid #667eea;
     border-radius: 6px;
 }
 
-.mygls-privacy-policy-checkbox label {
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox .woocommerce-input-wrapper {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+/* The box and the text have a fixed position, whatever the theme does with checkboxes */
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row label,
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox label {
+    display: block;
+    position: relative;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 0 0 28px !important;
     font-size: 14px;
-    line-height: 1.6;
-}
-
-.mygls-privacy-policy-checkbox a {
-    color: #667eea;
-    text-decoration: underline;
     font-weight: 600;
+    line-height: 22px;
+    text-align: left;
+    text-indent: 0;
+    cursor: pointer;
 }
 
-.mygls-privacy-policy-checkbox a:hover {
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row label > span {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+}
+
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row input[type="checkbox"],
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox input[type="checkbox"] {
+    position: absolute !important;
+    top: 3px !important;
+    left: 0 !important;
+    width: 16px !important;
+    min-width: 0;
+    height: 16px !important;
+    margin: 0 !important;
+}
+
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row a,
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox a {
+    color: #667eea;
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.mygls-section-payment #payment .woocommerce-terms-and-conditions-wrapper > .form-row a:hover,
+.mygls-section-payment #payment .mygls-privacy-policy-checkbox a:hover {
     color: #764ba2;
 }
 
