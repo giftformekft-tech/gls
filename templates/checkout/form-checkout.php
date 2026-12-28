@@ -65,14 +65,20 @@ woocommerce_checkout_coupon_form();
                         <?php _e('Rendelés összesítő', 'mygls-woocommerce'); ?>
                     </h3>
                     <div class="mygls-order-review-content">
-                        <?php do_action('woocommerce_checkout_before_order_review'); ?>
+                        <?php
+                        // The payment box is already in the "Fizetési mód" section. Themes may
+                        // move it to another hook or priority, so remove it wherever it is.
+                        foreach (['woocommerce_checkout_before_order_review', 'woocommerce_checkout_order_review', 'woocommerce_checkout_after_order_review'] as $mygls_hook) {
+                            while (false !== ($mygls_priority = has_action($mygls_hook, 'woocommerce_checkout_payment'))) {
+                                remove_action($mygls_hook, 'woocommerce_checkout_payment', $mygls_priority);
+                            }
+                        }
+
+                        do_action('woocommerce_checkout_before_order_review');
+                        ?>
 
                         <div id="order_review" class="woocommerce-checkout-review-order">
-                            <?php
-                            // The payment box is already in the "Fizetési mód" section
-                            remove_action('woocommerce_checkout_order_review', 'woocommerce_checkout_payment', 20);
-                            do_action('woocommerce_checkout_order_review');
-                            ?>
+                            <?php do_action('woocommerce_checkout_order_review'); ?>
                         </div>
 
                         <?php do_action('woocommerce_checkout_after_order_review'); ?>

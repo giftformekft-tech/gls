@@ -3,7 +3,7 @@
  * Plugin Name: GLS & Express One WooCommerce Integration
  * Plugin URI: https://github.com/giftformekft-tech/gls
  * Description: GLS és Express One szállítási címkék és csomagpont választó WooCommerce-hez
- * Version: 1.2.5
+ * Version: 1.2.6
  * Author: GiftForMe Kft
  * Author URI: https://giftforme.hu
  * License: GPL v2 or later
@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MYGLS_VERSION', '1.2.5');
+define('MYGLS_VERSION', '1.2.6');
 define('MYGLS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MYGLS_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('MYGLS_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -402,6 +402,30 @@ function mygls_get_cart_item_data($cart_item) {
 
     return $entries;
 }
+
+/**
+ * WooCommerce shows its privacy notice in English when the default text was never
+ * edited or translated. Only that untouched default is replaced, a custom text
+ * saved in the WooCommerce settings is always kept.
+ */
+add_filter('woocommerce_get_privacy_policy_text', function($text, $type = '') {
+    $defaults = [
+        'checkout' => [
+            'Your personal data will be used to process your order, support your experience throughout this website, and for other purposes described in our [privacy_policy].',
+            __('A személyes adatokat a rendelés feldolgozásához, a weboldal használatának támogatásához és az itt leírt egyéb célokra használjuk: [privacy_policy].', 'mygls-woocommerce'),
+        ],
+        'registration' => [
+            'Your personal data will be used to support your experience throughout this website, to manage access to your account, and for other purposes described in our [privacy_policy].',
+            __('A személyes adatokat a weboldal használatának támogatásához, a fiókhoz való hozzáférés kezeléséhez és az itt leírt egyéb célokra használjuk: [privacy_policy].', 'mygls-woocommerce'),
+        ],
+    ];
+
+    if (isset($defaults[$type]) && trim((string) $text) === $defaults[$type][0]) {
+        return $defaults[$type][1];
+    }
+
+    return $text;
+}, 10, 2);
 
 /**
  * Automatic database update check on admin init
