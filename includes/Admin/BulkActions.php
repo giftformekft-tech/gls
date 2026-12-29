@@ -345,7 +345,9 @@ class BulkActions {
     }
     
     /**
-     * Bulk download labels as single merged PDF (4 per A4 page)
+     * Bulk download labels as single merged PDF.
+     * One label per page, always portrait, so that printing 4 pages per A4 sheet
+     * gives the same label size for every carrier.
      */
     private function bulk_download_merged_pdf($order_ids) {
         global $wpdb;
@@ -370,16 +372,7 @@ class BulkActions {
             try {
                 $pageCount = $pdf->setSourceFile($tmp_file);
                 for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
-                    $templateId = $pdf->importPage($pageNo);
-                    $size = $pdf->getTemplateSize($templateId);
-                    
-                    // Add a page matching the label's native orientation and dimensions
-                    if ($size['width'] > $size['height']) {
-                        $pdf->AddPage('L', [$size['width'], $size['height']]);
-                    } else {
-                        $pdf->AddPage('P', [$size['width'], $size['height']]);
-                    }
-                    $pdf->useTemplate($templateId, 0, 0, $size['width'], $size['height']);
+                    $this->add_portrait_label_page($pdf, $pdf->importPage($pageNo), $label->carrier);
                 }
             } catch (\Exception $e) {
                 // Ignore individual PDF errors
@@ -392,7 +385,39 @@ class BulkActions {
         $pdf->Output('D', $pdf_filename);
         exit;
     }
-    
+
+    /**
+     * Add an imported label to the merged PDF as a portrait page, in its original
+     * size: scaling could make the barcode unreadable.
+     */
+    private function add_portrait_label_page($pdf, $template_id, $carrier) {
+        $size = $pdf->getTemplateSize($template_id);
+        $label_width = $size['width'];
+        $label_height = $size['height'];
+
+        // GLS "A4 - 2x2" returns a landscape A4 sheet with the label in its top left
+        // quarter (we always request a single label at PrintPosition 1). Keep only that quarter.
+        $printer_type = mygls_get_settings()['printer_type'] ?? 'A4_2x2';
+        $is_landscape_a4 = abs($size['width'] - 297) < 2 && abs($size['height'] - 210) < 2;
+        if ($carrier !== 'expressone' && $printer_type === 'A4_2x2' && $is_landscape_a4) {
+            $label_width /= 2;
+            $label_height /= 2;
+        }
+
+        if ($label_width <= $label_height) {
+            $pdf->AddPage('P', [$label_width, $label_height]);
+            $pdf->useTemplate($template_id, 0, 0, $size['width'], $size['height']);
+            return;
+        }
+
+        // Rotating by 90 degrees around the top left corner moves the area that lies
+        // to the left of the page onto the page.
+        $pdf->AddPage('P', [$label_height, $label_width]);
+        $pdf->Rotate(90, 0, 0);
+        $pdf->useTemplate($template_id, -$label_width, 0, $size['width'], $size['height']);
+        $pdf->Rotate(0);
+    }
+
     /**
      * Bulk delete labels
      */
